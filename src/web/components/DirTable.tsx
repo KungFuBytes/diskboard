@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { joinPath } from "../../paths";
 import type { Annotation, MarkInput, NodeView } from "../api";
 import type { Measure } from "../cleanable";
 import { RiskBadge } from "./RiskBadge";
@@ -16,7 +17,6 @@ interface Row {
   files: number;
   mtime: number;
   denied: boolean;
-  /** 可进入的目录才有路径 */
   path: string | null;
   ann: Annotation | null;
 }
@@ -29,7 +29,6 @@ export function DirTable({
   onMark,
 }: {
   view: NodeView;
-  /** 某个目录下能清理的字节，用来在大小条上标出深色那段 */
   under?: Measure;
   onOpen: (path: string) => void;
   onMark: (m: MarkInput) => void;
@@ -37,7 +36,6 @@ export function DirTable({
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "size", desc: true });
 
   const rows = useMemo(() => {
-    const base = view.path === "/" ? "" : view.path;
     const list: Row[] = view.children.map((c) => ({
       key: String(c.id),
       name: c.name,
@@ -46,7 +44,7 @@ export function DirTable({
       files: c.files,
       mtime: c.mtime,
       denied: c.denied,
-      path: `${base}/${c.name}`,
+      path: joinPath(view.path, c.name),
       ann: { rule: c.rule, mark: c.mark },
     }));
     const childSize = view.children.reduce((s, c) => s + c.size, 0);
@@ -73,7 +71,6 @@ export function DirTable({
   }, [view, sort]);
 
   const max = Math.max(1, ...rows.map((r) => r.size));
-  // 颜色跟着目录走：按大小排第几就用层带里同一种颜色，换排序也不变
   const rank = useMemo(() => new Map([...view.children].sort((a, b) => b.size - a.size).map((c, i) => [String(c.id), i])), [view]);
   const header = (key: SortKey, label: string, numeric = true) => (
     <th

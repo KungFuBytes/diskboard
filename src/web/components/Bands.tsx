@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { joinPath } from "../../paths";
 import type { TreeNode } from "../api";
 import type { Measure } from "../cleanable";
 import { bytes, percent } from "../format";
@@ -6,39 +7,26 @@ import { t } from "../i18n";
 import { useTooltip } from "./Tooltip";
 import { Icon, hue } from "./Icon";
 
-/**
- * 层带：当前目录摊成一条条横带，最上面一条是当前目录，往下一条是一层子目录。
- * 格子宽度就是占用；第一层每个分支一种颜色，子目录跟着分支走；能清理的部分从格子左边用同色深一档填起。
- * 太小的目录不画，父格子里留出的空白就是它们和散落文件。
- */
 interface Cell {
   name: string;
   path: string;
   size: number;
   denied: boolean;
   depth: number;
-  /** 在整条里的起点和宽度，都是 0–1 */
   x: number;
   w: number;
   cl: number;
-  /** 颜色：-1 是当前目录本身，其余是第一层分支的序号 */
   hue: number;
 }
 
-/** 每一层的高度：越往下越矮 */
 const BAND = [44, 100, 74, 54, 42];
 const GAP = 5;
-/** 小于当前目录这个比例的不画 */
 const MIN_SHARE = 0.01;
-/** 比这窄的格子不画（像素） */
 const MIN_PX = 22;
-
-const join = (base: string, name: string) => (base === "/" ? `/${name}` : `${base}/${name}`);
 
 interface Props {
   tree: TreeNode;
   basePath: string;
-  /** 最上面一条显示的名字（扫描根显示成“磁盘”） */
   label: string;
   under: Measure;
   onOpen: (path: string) => void;
@@ -70,8 +58,8 @@ export function Bands({ tree, basePath, label, under, onOpen, onUp }: Props) {
       if (depth >= BAND.length - 1) return;
       let cx = x;
       (n.children ?? []).every((k, i) => {
-        if (k.size < min) return false; // 子目录按大小排好了
-        walk(k, join(path, k.name), depth + 1, cx, depth === 0 ? i : h);
+        if (k.size < min) return false;
+        walk(k, joinPath(path, k.name), depth + 1, cx, depth === 0 ? i : h);
         cx += k.size / tree.size;
         return true;
       });
@@ -112,7 +100,7 @@ export function Bands({ tree, basePath, label, under, onOpen, onUp }: Props) {
         cells.map((c) => {
           const px = c.w * width;
           if (c.depth > 0 && px < MIN_PX) return null;
-          const lit = !!hover && (hover === c.path || hover.startsWith(c.path === "/" ? "/" : c.path + "/"));
+          const lit = !!hover && (hover === c.path || hover.startsWith(c.path.endsWith("/") ? c.path : c.path + "/"));
           const root = c.depth === 0;
           const cls = [
             "cell",

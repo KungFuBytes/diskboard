@@ -1,10 +1,10 @@
+import { parentOf, pathKey } from "../../paths";
 import type { CategoryId, MarkInput, NodeView, SnapshotMeta, Suggestions, TreeNode } from "../api";
 import type { CleanIndex } from "../cleanable";
 import { bytes, percent } from "../format";
 import { t } from "../i18n";
 import { Bands } from "./Bands";
 import { Breadcrumb } from "./Breadcrumb";
-import { CommandBlock } from "./CommandBlock";
 import { DeniedList } from "./DeniedList";
 import { DirTable } from "./DirTable";
 import { FileList } from "./FileList";
@@ -21,8 +21,6 @@ interface Props {
   onCategory: (c: CategoryId) => void;
 }
 
-const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
-
 /** 数字和单位分开排：数字大、单位小 */
 function Num({ n }: { n: number }) {
   const [v, u] = bytes(n).split(" ");
@@ -36,8 +34,7 @@ function Num({ n }: { n: number }) {
 
 export function DiskView({ snapshot: s, view, tree, suggestions, clean, onOpen, onMark, onCategory }: Props) {
   const used = s.volumeTotal - s.volumeFree;
-  const isRoot = view.path === s.displayRoot;
-  // 自定义扫描根时只显示最后一级，完整路径在面包屑里
+  const isRoot = pathKey(view.path) === pathKey(s.displayRoot);
   const rootLabel = s.displayRoot === "/" ? t.disk.root : s.displayRoot.replace(/\/$/, "").split("/").pop() || s.displayRoot;
   const label = isRoot ? rootLabel : view.node.name;
 
@@ -150,26 +147,18 @@ function Where({ suggestions, onCategory }: { suggestions: Suggestions; onCatego
 
 /** 层带只画扫描到的部分；其余空间折叠成一行，展开看原因 */
 function Uncounted({ snapshot: s }: { snapshot: SnapshotMeta }) {
-  const unread = Math.max(0, s.volumeUsed - s.size);
-  const other = Math.max(0, s.volumeTotal - s.volumeUsed - s.volumeFree);
+  const unread = Math.max(0, s.volumeTotal - s.volumeFree - s.size);
   return (
     <details className="uncounted">
-      <summary>{t.disk.uncounted(bytes(unread + other))}</summary>
+      <summary>{t.disk.uncounted(bytes(unread))}</summary>
       <div className="pop">
-        <p>{t.disk.uncountedBody(bytes(unread), bytes(other))}</p>
+        <p>{t.disk.uncountedBody(bytes(unread))}</p>
         <ul className="reasons">
           {s.denied > 0 && <li>{t.overview.deniedDirs(s.denied)}</li>}
-          <li>{s.localSnapshots > 0 ? t.overview.localSnapshots(s.localSnapshots) : t.overview.noLocalSnapshots}</li>
           <li>{t.overview.systemProtected}</li>
+          <li>{t.overview.ntfsNote}</li>
         </ul>
         {s.denied > 0 && <DeniedList snapshotId={s.id} count={s.denied} />}
-        {s.localSnapshots > 0 && (
-          <>
-            <p className="note">{t.overview.snapshotsHint}</p>
-            <CommandBlock command="tmutil deletelocalsnapshots /" />
-          </>
-        )}
-        <p className="note">{t.overview.cloneNote}</p>
       </div>
     </details>
   );

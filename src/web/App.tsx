@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { pathKey } from "../paths";
 import {
   api,
   ApiError,
@@ -23,10 +24,10 @@ import { CAT_SLOT, Icon, Squircle, hue } from "./components/Icon";
 
 type Route = { tab: "browse"; path: string } | { tab: "clean" } | { tab: "history" };
 
-/** 地址栏 hash：#/Users/me 表示浏览该目录，#clean 待清理页，#history 历史页 */
+/** 地址栏 hash：#C:/Users/me（或 #/C:/Users/me）表示浏览该目录，#clean 待清理页，#history 历史页 */
 function useRoute(): [Route, (r: Route) => void] {
   const read = (): Route => {
-    const h = decodeURIComponent(location.hash.slice(1));
+    const h = decodeURIComponent(location.hash.slice(1)).replace(/^\/(?=[A-Za-z]:\/)/, "");
     if (h === "clean") return { tab: "clean" };
     if (h === "history") return { tab: "history" };
     return { tab: "browse", path: h || "/" };
@@ -38,7 +39,7 @@ function useRoute(): [Route, (r: Route) => void] {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   const go = useCallback((r: Route) => {
-    location.hash = r.tab === "browse" ? encodeURIComponent(r.path).replaceAll("%2F", "/") : r.tab;
+    location.hash = r.tab === "browse" ? encodeURIComponent(r.path).replaceAll("%2F", "/").replaceAll("%3A", ":") : r.tab;
   }, []);
   return [route, go];
 }
@@ -54,7 +55,6 @@ export function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [route, go] = useRoute();
-  // 侧栏点某个清理项：跳到清理页并展开它；n 让同一项可以反复点
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [lastPath, setLastPath] = useState("/");
   const [view, setView] = useState<NodeView | null>(null);
@@ -68,7 +68,6 @@ export function App() {
   const browsePath = route.tab === "browse" ? route.path : lastPath;
   useEffect(() => {
     if (route.tab === "browse") setLastPath(route.path);
-    // 离开清理页就忘掉侧栏点过的项，下次从导航进来不再自动跳过去
     if (route.tab !== "clean") setFocus(null);
   }, [route]);
   const openPath = useCallback((path: string) => go({ tab: "browse", path }), [go]);
@@ -76,10 +75,13 @@ export function App() {
   const refresh = useCallback(async () => {
     if (stoppedRef.current) return;
     try {
-      setState(await api.state());
+      const next = await api.state();
+      setState(next);
       setError(null);
+      return next;
     } catch (e) {
       setError(errorText(e));
+      return null;
     }
   }, []);
 
@@ -92,23 +94,35 @@ export function App() {
   }, [refresh, scanning]);
 
   const snapshotId = state?.latest?.id;
+  const snapshotRoot = state?.latest?.displayRoot;
 
   const loadView = useCallback(async () => {
-    if (!snapshotId) return;
+    if (!snapshotId || !snapshotRoot) {
+      setView(null);
+      setTree(null);
+      return;
+    }
+    // 切换盘符瞬间若地址栏路径还属于上一个盘符，直接用当前快照根路径，避免无意义的 404 请求
+    const rootPfx = pathKey(snapshotRoot).replace(/\/$/, "");
+    const targetPath =
+      browsePath === "/" || !rootPfx || pathKey(browsePath) === rootPfx || pathKey(browsePath).startsWith(rootPfx + "/")
+        ? browsePath
+        : snapshotRoot;
     try {
-      const v = await api.node(snapshotId, browsePath);
+      const v = await api.node(snapshotId, targetPath);
       const tr = await api.tree(snapshotId, v.node.id);
-      // 目录和层带一起换，避免层带短暂用旧树配新路径
       setView(v);
       setTree(tr);
     } catch (e) {
-      // 新快照里没有这个目录（比如已被删除）：回到根目录
-      if (e instanceof ApiError && e.status === 404 && browsePath !== "/") openPath("/");
+      if (e instanceof ApiError && e.status === 404 && targetPath !== "/") openPath("/");
     }
-  }, [snapshotId, browsePath, openPath]);
+  }, [snapshotId, snapshotRoot, browsePath, openPath]);
 
   const loadCleanup = useCallback(async () => {
-    if (!snapshotId) return;
+    if (!snapshotId) {
+      setSuggestions(null);
+      return;
+    }
     const [s, m] = await Promise.all([api.suggestions(snapshotId), api.marks()]);
     setSuggestions(s);
     setMarks(m);
@@ -133,6 +147,20 @@ export function App() {
     [onChanged],
   );
 
+  const switchDrive = async (root: string) => {
+    if (!state || state.scan || pathKey(state.displayRoot) === pathKey(root)) return;
+    try {
+      await api.setRoot(root);
+      setCategory(null);
+      setFocus(null);
+      setLastPath(root);
+      await refresh();
+      if (route.tab === "browse") openPath(root);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const startScan = async () => {
     try {
       await api.startScan();
@@ -151,8 +179,13 @@ export function App() {
   const clean = useMemo(() => (suggestions ? buildCleanIndex(suggestions) : null), [suggestions]);
 
   const quit = async () => {
+    const desktop = (window as unknown as { diskboardDesktop?: { isDesktop?: boolean; quit: () => Promise<void> } }).diskboardDesktop;
     if (!confirm(t.app.quitConfirm)) return;
     stoppedRef.current = true;
+    if (desktop?.isDesktop) {
+      await desktop.quit();
+      return;
+    }
     setStopped(true);
     await api.shutdown().catch(() => {});
   };
@@ -172,7 +205,9 @@ export function App() {
   }
 
   const pins = clean ? groupByRule(clean).slice(0, 7) : [];
-  const vol = state?.latest;
+  const volTotal = state?.latest?.volumeTotal ?? state?.volume.total ?? 0;
+  const volFree = state?.latest?.volumeFree ?? state?.volume.free ?? 0;
+  const drives = state?.drives ?? [];
 
   return (
     <div className="app">
@@ -181,6 +216,27 @@ export function App() {
           <img className="mk" src={logo} alt="" />
           {t.appName}
         </span>
+
+        {drives.length > 1 && state && (
+          <div className="drives" role="group" aria-label={t.a11y.drives}>
+            {drives.map((d) => {
+              const active = pathKey(d.displayRoot) === pathKey(state.displayRoot);
+              const label = d.displayRoot.replace(/\/$/, "");
+              return (
+                <button
+                  key={d.displayRoot}
+                  className={active ? "on" : ""}
+                  disabled={!!state.scan}
+                  title={`${label} — ${t.rail.free} ${bytes(d.free)} / ${bytes(d.total)}`}
+                  onClick={() => switchDrive(d.displayRoot)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {state?.latest && (
           <nav className="nav" aria-label={t.a11y.nav}>
             <button className={route.tab === "browse" ? "on" : ""} onClick={() => openPath(lastPath)}>
@@ -222,15 +278,15 @@ export function App() {
           </>
         )}
         <div className="cap">
-          {vol && (
+          {volTotal > 0 && (
             <>
               <div className="cap-t">
                 <span>{t.rail.free}</span>
-                <b>{bytes(vol.volumeFree)}</b>
-                <small>{t.rail.of(bytes(vol.volumeTotal))}</small>
+                <b>{bytes(volFree)}</b>
+                <small>{t.rail.of(bytes(volTotal))}</small>
               </div>
               <div className="cap-b">
-                <i style={{ width: `${((vol.volumeTotal - vol.volumeFree) / vol.volumeTotal) * 100}%` }} />
+                <i style={{ width: `${Math.min(100, Math.max(0, ((volTotal - volFree) / volTotal) * 100))}%` }} />
               </div>
             </>
           )}
@@ -253,7 +309,10 @@ export function App() {
           <section className="empty">
             <EmptyMark />
             <div>
-              <h1>{t.empty.title}</h1>
+              <h1>
+                {state.displayRoot !== "/" ? `${state.displayRoot.replace(/\/$/, "")} · ` : ""}
+                {t.empty.title}
+              </h1>
               <p className="lede">{t.empty.body}</p>
               {!state.scan && (
                 <button className="primary" onClick={startScan}>
@@ -285,7 +344,7 @@ export function App() {
             />
           )}
 
-          {state?.latest && route.tab === "history" && <HistoryView state={state} onChanged={refresh} onBrowse={openPath} />}
+          {state?.latest && route.tab === "history" && <HistoryView state={state} onChanged={async () => { await refresh(); }} onBrowse={openPath} />}
 
           {state?.latest && route.tab === "clean" && suggestions && clean && (
             <CleanView

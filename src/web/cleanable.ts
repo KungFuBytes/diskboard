@@ -1,16 +1,21 @@
+import { pathKey } from "../paths";
 import type { Rule, Suggestions } from "./api";
 
 export type Match = Suggestions["matches"][number];
 
-/** 能在 diskboard 里处理的规则：不是「别直接删」，且给了清理方式（移到废纸篓或官方命令） */
+/** 能在 diskboard 里处理的规则：不是「别直接删」，且给了清理方式（移到回收站或官方命令） */
 export const isActionable = (r: Pick<Rule, "risk" | "cleanup">) => (r.risk === "safe" || r.risk === "caution") && r.cleanup !== "none";
 
 /** 算进「能腾出」的规则：能处理，而且一定能腾出整项；prune 这类只删一部分的不算，免得数字虚高 */
 export const countsAsFreeable = (r: Pick<Rule, "risk" | "cleanup" | "frees">) => isActionable(r) && r.frees !== "some";
 
-const under = (path: string, base: string) => path === base || path.startsWith(base === "/" ? "/" : base + "/");
+const under = (path: string, base: string) => {
+  const pk = pathKey(path);
+  const bk = pathKey(base);
+  return pk === bk || pk.startsWith(bk.endsWith("/") ? bk : bk + "/");
+};
 
-/** 可清理字节的索引：层带的浅蓝填充、侧栏清单和汇总数字都从这里取 */
+/** 可清理字节的索引：层带的深色填充、侧栏清单和汇总数字都从这里取 */
 export interface CleanIndex {
   /** 一定能腾出整项的命中项，已去掉被别的命中项包含的那些，避免重复计算 */
   matches: Match[];
@@ -27,7 +32,7 @@ export interface CleanIndex {
 /** 去掉被别的项包含的项：把 / 换成最小的字符再排序，被包含的路径就紧跟在包含它的路径后面 */
 function outermost<T extends { path: string }>(items: T[]): T[] {
   const sorted = items
-    .map((m) => ({ m, key: m.path.replaceAll("/", "\u0000") }))
+    .map((m) => ({ m, key: pathKey(m.path).replaceAll("/", "\u0000") }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     .map((x) => x.m);
   const out: T[] = [];
@@ -58,7 +63,6 @@ export function buildCleanIndex(s: Suggestions): CleanIndex {
   const matches = outermost(
     s.matches.filter((m) => {
       const rule = rules.get(m.ruleId) ?? { risk: "info" as const, cleanup: "none" as const };
-      // 命令规则里查不到命令的项（例如 nvm 的默认版本）点不了，不算
       return m.mark !== "ignored" && countsAsFreeable(rule) && (rule.cleanup !== "command" || !!m.command);
     }),
   );

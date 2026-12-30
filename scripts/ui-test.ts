@@ -1,7 +1,8 @@
 /**
- * 界面冒烟测试：用演示模式（虚构数据）启动服务，无头 Chrome 中英文各走一遍磁盘、清理、历史三个页面，
- * 点几个主要操作，并确认页面上没有 JS 报错、英文界面里没有漏翻的中文。
- * 用法：bun run test:ui   需要本机装有 Google Chrome；失败时退出码为 1
+ * 界面冒烟测试：用演示模式（虚构 Windows C:/ 和 D:/ 磁盘数据）启动服务，
+ * 无头 Chrome/Edge 中英文各走一遍磁盘、清理、历史三个页面及多盘符切换，
+ * 并确认页面上没有 JS 报错、英文界面里没有漏翻的中文。
+ * 用法：bun run test:ui
  */
 import { join } from "node:path";
 import { type Send, withChrome } from "./lib/chrome";
@@ -11,7 +12,7 @@ const port = 46000 + (process.pid % 1000);
 const token = "ui-test";
 const base = `http://127.0.0.1:${port}`;
 
-const server = Bun.spawn(["bun", join(root, "src/server/index.ts")], {
+const server = Bun.spawn([process.execPath, join(root, "src/server/index.ts"), "--demo"], {
   env: { ...process.env, DISKBOARD_DEMO: "1", DISKBOARD_NO_OPEN: "1", DISKBOARD_PORT: String(port), DISKBOARD_TOKEN: token },
   stdout: "ignore",
   stderr: "inherit",
@@ -20,14 +21,12 @@ const server = Bun.spawn(["bun", join(root, "src/server/index.ts")], {
 const failures: string[] = [];
 let passed = 0;
 
-/** 在页面里执行表达式，返回结果（支持 Promise） */
 async function js<T = unknown>(send: Send, expression: string): Promise<T> {
   const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
   if (r.exceptionDetails) throw new Error(`${expression}\n  → ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
   return r.result.value as T;
 }
 
-/** 等表达式为真，最多等 timeout 毫秒 */
 async function waitFor(send: Send, expression: string, what: string, timeout = 8000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
@@ -48,7 +47,6 @@ async function check(name: string, fn: () => Promise<void>) {
   }
 }
 
-/** 点击第一个匹配选择器的元素 */
 const click = (send: Send, selector: string) =>
   js(send, `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error("找不到 ${selector.replaceAll('"', "'")}"); el.click(); })()`);
 
@@ -72,7 +70,6 @@ try {
       if (p.type === "error") errors.push(p.args.map((a: any) => a.value ?? a.description).join(" "));
     });
     on("Log.entryAdded", (p) => {
-      // 演示模式拒绝运行命令的 403 是预期的
       if (p.entry.level === "error" && !(p.entry.text.includes("403") && String(p.entry.url).endsWith("/api/run")))
         errors.push(`${p.entry.text} ${p.entry.url ?? ""}`);
     });
@@ -80,7 +77,6 @@ try {
     await send("Log.enable");
     await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 
-    // 先带 token 打开一次，页面会把 token 存进 sessionStorage
     await send("Page.navigate", { url: `${base}/?token=${token}` });
     await waitFor(send, `document.querySelector(".nav")`, "侧栏导航");
 
@@ -88,11 +84,12 @@ try {
       console.log(`\n${lang}`);
       await js(send, `localStorage.setItem("diskboard-lang", "${lang}")`);
 
-      await check("磁盘页：目录表、层带和面包屑", async () => {
-        await open(send, "#/Users/demo");
+      await check("磁盘页：Windows 目录表、层带、多盘符栏和面包屑", async () => {
+        await open(send, "#C:/Users/demo");
         await waitFor(send, `document.documentElement.lang.startsWith("${lang}")`, `html lang=${lang}`);
+        await waitFor(send, `document.querySelectorAll(".drives button").length === 2`, "C: 与 D: 双盘符切换按钮");
         await waitFor(send, `document.querySelectorAll(".dirtable tbody tr").length >= 10`, "至少 10 行目录");
-        await waitFor(send, `document.querySelectorAll(".breadcrumb button, .breadcrumb a").length >= 2`, "面包屑");
+        await waitFor(send, `document.querySelectorAll(".breadcrumb button, .breadcrumb b").length >= 3`, "面包屑");
       });
 
       await check("磁盘页：点目录进入下一层", async () => {
@@ -102,26 +99,26 @@ try {
         await waitFor(send, `document.querySelector(".breadcrumb").textContent.includes(${JSON.stringify(name)})`, "面包屑出现新目录");
       });
 
-      await check("磁盘页：没算进来的空间里有 Time Machine 命令", async () => {
-        await open(send, "#/Users/demo");
-        await waitFor(send, `document.querySelector(".uncounted summary")`, "「没算进来」");
+      await check("磁盘页：未计入空间说明包含 NTFS 与系统还原说明", async () => {
+        await open(send, "#C:/Users/demo");
+        await waitFor(send, `document.querySelector(".uncounted summary")`, "「未计入」折叠项");
         await click(send, ".uncounted summary");
-        await waitFor(send, `document.querySelector(".uncounted .command code")?.textContent === "tmutil deletelocalsnapshots /"`, "tmutil 命令");
+        await waitFor(send, `document.querySelector(".uncounted .reasons")?.textContent.includes("NTFS")`, "NTFS 说明");
       });
 
-      await check("清理页：规则列表、勾选和风险筛选", async () => {
+      await check("清理页：规则列表、勾选移入回收站和风险筛选", async () => {
         await open(send, "#clean");
-        await waitFor(send, `document.querySelectorAll(".rule-group").length >= 20`, "至少 20 组规则");
+        await waitFor(send, `document.querySelectorAll(".rule-group").length >= 20`, "至少 20 组 Windows 清理规则");
         const before = await js<string>(send, `document.querySelector(".clean-side .p-l").textContent`);
         await click(send, ".rule-group.open .check input:not(:disabled)");
         await waitFor(send, `document.querySelector(".clean-side .p-l").textContent !== ${JSON.stringify(before)}`, "已选数量变化");
-        await waitFor(send, `!document.querySelector(".clean-side button.primary").disabled`, "移到废纸篓按钮可用");
+        await waitFor(send, `!document.querySelector(".clean-side button.primary").disabled`, "移到回收站按钮可用");
         const all = await js<number>(send, `document.querySelectorAll(".rule-group").length`);
         await click(send, ".filters .chip:nth-child(2)");
         await waitFor(send, `(n => n > 0 && n < ${all})(document.querySelectorAll(".rule-group").length)`, "筛选后规则变少");
       });
 
-      await check("清理页：命令要先确认才运行，演示模式下拒绝并说明", async () => {
+      await check("清理页：命令先确认后运行，演示模式下拒绝并说明", async () => {
         await open(send, "#clean");
         await waitFor(send, `document.querySelector(".rule-group.open .command button")`, "命令的运行按钮");
         await click(send, ".rule-group.open .command button");
@@ -131,7 +128,7 @@ try {
         if (await js<boolean>(send, `!!document.querySelector(".command-confirm")`)) throw new Error("确认框没有关掉");
       });
 
-      await check("历史页：两次扫描和对比", async () => {
+      await check("历史页：两次扫描记录和对比热点", async () => {
         await open(send, "#history");
         await waitFor(send, `document.querySelectorAll(".history-table tbody tr").length === 2`, "两次扫描记录");
         await waitFor(send, `document.querySelectorAll(".history table").length >= 2`, "对比结果");
@@ -139,10 +136,9 @@ try {
 
       if (lang === "en") {
         await check("英文界面没有漏翻的中文", async () => {
-          for (const hash of ["#/Users/demo", "#clean", "#history"]) {
+          for (const hash of ["#C:/Users/demo", "#clean", "#history"]) {
             await open(send, hash);
-            await Bun.sleep(1200);
-            // 侧栏底部的语言切换按钮本来就写着「中文」
+            await Bun.sleep(1000);
             const cjk = await js<string[]>(
               send,
               `[...document.querySelectorAll("body *:not(script):not(style)")]
@@ -155,13 +151,21 @@ try {
       }
     }
 
-    console.log("\n通用");
+    console.log("\n多盘符与通用交互");
+    await check("切换到 D: 盘并切回 C: 盘", async () => {
+      await open(send, "#C:/Users/demo");
+      await click(send, ".drives button:nth-child(2)");
+      await waitFor(send, `document.querySelector(".breadcrumb")?.textContent.includes("D:/")`, "面包屑切到 D:/");
+      await waitFor(send, `document.querySelector(".dirtable")?.textContent.includes("AI-PROJECT")`, "显示 D: 盘目录");
+      await click(send, ".drives button:nth-child(1)");
+      await waitFor(send, `document.querySelector(".breadcrumb")?.textContent.includes("C:/")`, "切回 C:/");
+    });
+
     await check("标记目录后侧栏出现数量，取消后消失", async () => {
-      await open(send, "#/Users/demo");
+      await open(send, "#C:/Users/demo");
       await waitFor(send, `document.querySelector(".dirtable .mark-col .icon-btn")`, "标记按钮");
       await click(send, ".dirtable .mark-col .icon-btn");
       await waitFor(send, `document.querySelector(".nav .count")?.textContent === "1"`, "侧栏数量 1");
-      // 目录行的标记状态要等重新取数后才更新，慢机器上会比侧栏晚一点
       await waitFor(send, `document.querySelector(".dirtable .mark-col .icon-btn.on")`, "目录行显示已标记");
       await click(send, ".dirtable .mark-col .icon-btn.on");
       await waitFor(send, `!document.querySelector(".nav .count")`, "侧栏数量消失");

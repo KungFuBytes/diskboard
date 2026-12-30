@@ -1,3 +1,4 @@
+import { joinPath } from "../../paths";
 import type { MarkInput, NodeView } from "../api";
 import { RiskBadge } from "./RiskBadge";
 import { Icon } from "./Icon";
@@ -6,7 +7,6 @@ import { ruleText, t } from "../i18n";
 
 /** 当前目录里记录到的最大文件（≥1MB 的前 20 个，以及所有 ≥50MB 的） */
 export function FileList({ view, onMark }: { view: NodeView; onMark: (m: MarkInput) => void }) {
-  const base = view.path === "/" ? "" : view.path;
   return (
     <div className="filelist">
       <h3>{t.table.largestFiles}</h3>
@@ -23,7 +23,7 @@ export function FileList({ view, onMark }: { view: NodeView; onMark: (m: MarkInp
                     title={f.mark === "marked" ? t.mark.unmark : t.mark.mark}
                     onClick={() =>
                       onMark({
-                        path: `${base}/${f.name}`,
+                        path: joinPath(view.path, f.name),
                         kind: "file",
                         size: f.size,
                         status: f.mark === "marked" ? null : "marked",

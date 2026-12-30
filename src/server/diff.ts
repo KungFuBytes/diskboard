@@ -5,6 +5,7 @@
  * - hotspots：从根开始只沿着变化量 ≥ 阈值的目录往下走，报告最深一层的显著变化，
  *   新增或消失的目录整体报告、不再往下展开
  */
+import { baseName, isRootPath, isWinPath, joinPath } from "../paths";
 import type { DirRow } from "./store";
 
 export interface DiffSource {
@@ -31,8 +32,6 @@ export interface DiffRow {
 
 const ALL = 1_000_000;
 
-const joinPath = (base: string, name: string) => `${base === "/" ? "" : base}/${name}`;
-
 function row(name: string, path: string, a: DirRow | null, b: DirRow | null): DiffRow {
   const oldSize = a?.size ?? 0;
   const newSize = b?.size ?? 0;
@@ -49,32 +48,41 @@ function row(name: string, path: string, a: DirRow | null, b: DirRow | null): Di
   };
 }
 
-/** 按名字对齐两边的子目录 */
+/** 按名字对齐两边的子目录（Windows 盘符下按不区分大小写归并，名字优先取新快照的） */
 function pairChildren(oldSrc: DiffSource, newSrc: DiffSource, a: DirRow | null, b: DirRow | null) {
-  const olds = new Map((a ? oldSrc.children(a.id, ALL) : []).map((d) => [d.name, d]));
-  const news = new Map((b ? newSrc.children(b.id, ALL) : []).map((d) => [d.name, d]));
-  const names = new Set([...olds.keys(), ...news.keys()]);
-  return [...names].map((name) => ({ name, a: olds.get(name) ?? null, b: news.get(name) ?? null }));
+  const ci = isWinPath(newSrc.meta.displayRoot);
+  const keyOf = (s: string) => (ci ? s.toLowerCase() : s);
+  const olds = new Map((a ? oldSrc.children(a.id, ALL) : []).map((d) => [keyOf(d.name), d]));
+  const news = new Map((b ? newSrc.children(b.id, ALL) : []).map((d) => [keyOf(d.name), d]));
+  const keys = new Set([...olds.keys(), ...news.keys()]);
+  return [...keys].map((k) => {
+    const oa = olds.get(k) ?? null;
+    const nb = news.get(k) ?? null;
+    return { name: nb?.name ?? oa!.name, a: oa, b: nb };
+  });
 }
 
 export function diffChildren(oldSrc: DiffSource, newSrc: DiffSource, path: string): { node: DiffRow; children: DiffRow[] } | null {
-  const a = oldSrc.findByPath(path);
-  const b = newSrc.findByPath(path);
+  const rootPath = newSrc.meta.displayRoot || "/";
+  const target = !path || path === "/" ? rootPath : path;
+  const a = oldSrc.findByPath(target);
+  const b = newSrc.findByPath(target);
   if (!a && !b) return null;
-  const name = path === "/" ? "/" : path.slice(path.lastIndexOf("/") + 1);
+  const name = isRootPath(target) ? target : baseName(target);
   const children = pairChildren(oldSrc, newSrc, a, b)
-    .map(({ name, a, b }) => row(name, joinPath(path, name), a, b))
+    .map(({ name: childName, a: ca, b: cb }) => row(childName, joinPath(target, childName), ca, cb))
     .filter((r) => r.delta !== 0 || r.oldSize !== 0)
     .sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta) || y.newSize - x.newSize);
-  return { node: row(name, path, a, b), children };
+  return { node: row(name, target, a, b), children };
 }
 
 export function hotspots(oldSrc: DiffSource, newSrc: DiffSource, threshold: number, maxVisits = 20_000): DiffRow[] {
   const ra = oldSrc.meta.rootId != null ? oldSrc.dir(oldSrc.meta.rootId) : null;
   const rb = newSrc.meta.rootId != null ? newSrc.dir(newSrc.meta.rootId) : null;
   if (!ra || !rb) return [];
+  const rootPath = newSrc.meta.displayRoot || "/";
   const out: DiffRow[] = [];
-  const stack: Array<{ path: string; a: DirRow; b: DirRow }> = [{ path: "/", a: ra, b: rb }];
+  const stack: Array<{ path: string; a: DirRow; b: DirRow }> = [{ path: rootPath, a: ra, b: rb }];
   let visits = 0;
   while (stack.length && visits++ < maxVisits) {
     const { path, a, b } = stack.pop()!;
@@ -87,7 +95,7 @@ export function hotspots(oldSrc: DiffSource, newSrc: DiffSource, threshold: numb
       else stack.push({ path: r.path, a: c.a, b: c.b });
     }
     // 本目录变化显著，但没有哪个子目录单独达到阈值：变化分散在本目录的文件或很多小目录里
-    if (!significantChild && path !== "/") out.push(row(path.slice(path.lastIndexOf("/") + 1), path, a, b));
+    if (!significantChild && path !== rootPath) out.push(row(baseName(path), path, a, b));
   }
   return out.sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
 }

@@ -1,6 +1,6 @@
 /**
  * 重新生成 README 用的截图：docs/en/*.png 和 docs/zh/*.png。
- * 用演示模式（虚构数据）启动服务，再用无头 Chrome 以 1440×900、2 倍像素截图，最后缩到 1800px 宽。
+ * 用演示模式启动服务，再用无头 Chrome/Edge 以 1440×900 截图。
  * 用法：bun run screenshots
  */
 import { mkdirSync } from "node:fs";
@@ -13,13 +13,13 @@ const token = "screenshots";
 const base = `http://127.0.0.1:${port}`;
 
 const PAGES: Array<[name: string, hash: string]> = [
-  ["disk", "#/Users/demo"],
+  ["disk", "#C:/Users/demo"],
   ["clean", "#clean"],
   ["history", "#history"],
 ];
 const LANGS = ["en", "zh"] as const;
 
-const server = Bun.spawn(["bun", join(root, "src/server/index.ts")], {
+const server = Bun.spawn([process.execPath, join(root, "src/server/index.ts"), "--demo"], {
   env: { ...process.env, DISKBOARD_DEMO: "1", DISKBOARD_NO_OPEN: "1", DISKBOARD_PORT: String(port), DISKBOARD_TOKEN: token },
   stdout: "ignore",
   stderr: "inherit",
@@ -35,7 +35,6 @@ try {
   await withChrome(async (send) => {
     await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
-    // 先带 token 打开一次，页面会把 token 存进 sessionStorage
     await send("Page.navigate", { url: `${base}/?token=${token}` });
     await Bun.sleep(1500);
     for (const lang of LANGS) {
@@ -45,11 +44,10 @@ try {
         await send("Page.navigate", { url: "about:blank" });
         await Bun.sleep(200);
         await send("Page.navigate", { url: `${base}/${hash}` });
-        await Bun.sleep(3500); // 等数据加载和动画结束
+        await Bun.sleep(2500);
         const { data } = await send("Page.captureScreenshot", { format: "png" });
         const file = join(root, "docs", lang, `${name}.png`);
         await Bun.write(file, Buffer.from(data, "base64"));
-        Bun.spawnSync(["sips", "-Z", "1800", file], { stdout: "ignore" });
         console.log(`已保存 docs/${lang}/${name}.png`);
       }
     }

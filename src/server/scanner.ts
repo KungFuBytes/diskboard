@@ -1,10 +1,10 @@
 /**
  * 扫描器：遍历一个卷上的目录树，按目录汇总磁盘占用。
  *
- * 规则（见 SPEC.md「扫描」）：
- * - 实际占用 = st_blocks × 512，与 du 一致；同时累计显示大小 st_size
+ * 规则：
+ * - 实际占用 = st_blocks × 512（Windows NTFS 下为真实簇分配大小，稀疏文件/OneDrive 云端占位文件按实际本地块计算）；同时累计逻辑大小 st_size
  * - 硬链接按 dev:ino 去重，只算一次
- * - 不跨卷（st_dev 不同的目录跳过），不跟随符号链接
+ * - 不跨卷（st_dev 不同的挂载点跳过），不跟随符号链接与 NTFS Junction 重解析点
  * - 读不了的目录标记为 denied
  *
  * 扫描器只负责遍历和汇总，结果通过 sink 交给调用方（通常是 SQLite 写入器）。
@@ -13,6 +13,7 @@
 import { lstat, readdir } from "node:fs/promises";
 import type { Dirent, Stats } from "node:fs";
 import { join } from "node:path";
+import { toDisplayPath } from "../paths";
 
 export interface DirRecord {
   id: number;
@@ -104,6 +105,24 @@ interface Node {
 
 const MB = 1024 * 1024;
 const STAT_BATCH = 64;
+const CLUSTER = 4096;
+
+/**
+ * 真实磁盘分配字节：
+ * - 正常文件、稀疏文件、NTFS 压缩文件与 OneDrive 云端占位文件直接用 st.blocks × 512（0 ≤ raw ≤ size + 4MB）
+ * - 规避 Bun 在 Windows WOF/CompactOS 系统文件（如 C:\Windows\WinSxS）上 st.blocks 高 32 位未清零导致的 PB/EB 级异常值
+ */
+export function allocatedBytes(st: Pick<Stats, "blocks" | "size">, isDir = false): number {
+  const raw = typeof st.blocks === "number" ? st.blocks * 512 : -1;
+  if (isDir) {
+    return raw >= 0 && Number.isFinite(raw) && raw <= 256 * MB ? raw : 0;
+  }
+  const logical = Math.max(0, st.size ?? 0);
+  if (raw >= 0 && Number.isFinite(raw) && raw <= logical + 4 * MB) {
+    return raw;
+  }
+  return logical === 0 ? 0 : Math.ceil(logical / CLUSTER) * CLUSTER;
+}
 
 export function newProgress(): ScanProgress {
   return { files: 0, dirs: 0, bytes: 0, denied: 0, currentPath: "", startedAt: Date.now() };
@@ -133,7 +152,7 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
     name,
     path,
     pending: 1,
-    size: st.blocks * 512,
+    size: allocatedBytes(st, true),
     apparent: 0,
     files: 0,
     dirs: 0,
@@ -143,7 +162,8 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
     top: [],
   });
 
-  const rootNode = makeNode(null, "/", root, rootStat);
+  const rootName = process.platform === "win32" ? toDisplayPath(root) : "/";
+  const rootNode = makeNode(null, rootName, root, rootStat);
   progress.bytes += rootNode.size;
   let result: ScanResult | null = null;
 
@@ -202,13 +222,13 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
   const stack: Node[] = [rootNode];
 
   const processDir = async (n: Node) => {
-    progress.currentPath = n.path;
+    progress.currentPath = toDisplayPath(n.path);
     let entries: Dirent[] = [];
     try {
       entries = await readdir(n.path, { withFileTypes: true });
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
-      if (code === "EACCES" || code === "EPERM") {
+      if (code === "EACCES" || code === "EPERM" || code === "EBUSY") {
         n.denied = true;
         n.deniedCount++;
         progress.denied++;
@@ -226,8 +246,9 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
         const st = stats[j];
         if (!st) return;
         const path = join(n.path, e.name);
-        if (st.isDirectory()) {
-          if (st.dev !== dev) return; // 挂载点：不跨卷
+        // 不跟随符号链接或 Windows NTFS 目录联接（Junction / Reparse Point）
+        if (!st.isSymbolicLink() && st.isDirectory()) {
+          if (st.dev !== dev && dev !== 0 && st.dev !== 0) return; // 挂载点：不跨卷
           const child = makeNode(n, e.name, path, st);
           progress.bytes += child.size;
           n.pending++;
@@ -237,12 +258,12 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
         progress.files++;
         n.files++;
         if (st.mtimeMs > n.mtime) n.mtime = st.mtimeMs;
-        if (st.nlink > 1) {
+        if (st.nlink > 1 && st.ino > 0) {
           const key = `${st.dev}:${st.ino}`;
           if (seenInodes.has(key)) return; // 硬链接已计过
           seenInodes.add(key);
         }
-        const size = st.blocks * 512;
+        const size = allocatedBytes(st, false);
         n.size += size;
         n.apparent += st.size;
         progress.bytes += size;

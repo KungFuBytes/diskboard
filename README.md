@@ -1,56 +1,46 @@
 <p align="center"><img src="assets/icon.svg" width="128" alt="diskboard logo" /></p>
 
-# diskboard
+# diskboard (Windows Desktop Edition)
 
-A local disk-usage dashboard for macOS. See where your space went and safely clean what you don't need.
+A standalone Electron desktop disk-usage dashboard for Windows 10 / 11. See where your space went across `C:`, `D:`, and other drives, and safely clean what you don't need.
 
 [中文说明](README.zh-CN.md)
 
-![Browse the disk, pick items to clean and compare scans](docs/en/demo.gif)
-
 ## Features
 
-- **See where the space went.** Scans the whole data volume and measures real usage, the same as `du`. Drill down folder by folder.
-- **Get cleanup suggestions.** Built-in rules find Xcode data, simulators, Docker images, package caches, stale `node_modules` and virtual environments, git worktrees left by AI coding tools, huge log files, chat app files, iPhone backups, old installers and more, each rated by risk.
-- **Compare over time.** Every scan is saved, so you can see which folders grew between any two scans.
-- **English and Chinese.** Follows your browser's language; switch it at the bottom of the sidebar.
-
-| Disk | Cleanup | History |
-|---|---|---|
-| ![Disk view](docs/en/disk.png) | ![Cleanup view](docs/en/clean.png) | ![History view](docs/en/history.png) |
+- **Native Windows Desktop Client.** Runs in its own standalone Electron desktop window (no external browser tabs or address bar, custom taskbar icon, single-instance window focus, close-to-quit).
+- **Multi-drive NTFS disk usage.** Switch seamlessly between `C:`, `D:`, and other mounted drives. Measures real on-disk cluster allocation (handling sparse files, hard links, NTFS junctions, and OneDrive cloud placeholders accurately).
+- **Windows-tailored cleanup suggestions.** Built-in rules detect `%TEMP%` & `C:\Windows\Temp`, Windows Update download cache, crash dumps, DirectX/NVIDIA/AMD shader caches, Docker WSL2 virtual disks, package caches (`npm`, `pnpm`, `bun`, `yarn`, `pip`, `uv`, `NuGet`, `Cargo`, `Gradle`, `Maven`, `Go`, `Conda`, `Scoop`), Playwright browsers, stale `node_modules` / Rust `target` / Python `.venv` across any drive, git worktrees left by AI coding tools, WeChat / QQ chat storage, huge log files, and old installers.
+- **Compare over time.** Every scan is saved per drive in local SQLite snapshots, so you can see which folders grew between any two scans.
+- **English and Chinese.** Switch languages anytime at the bottom of the sidebar.
 
 ## Safety
 
-- **Never deletes permanently.** Items go to the Trash, so you can put them back. For tools like Docker, it runs their official cleanup command after you confirm, then measures again and shows how much space it actually freed.
-- **Key folders are off-limits.** System folders, your home folder's standard folders and files you don't own can't be moved.
-- **Stays on your Mac.** It only listens on `127.0.0.1`, never goes online and collects no data.
+- **Never deletes permanently.** Items are sent to the **Windows Recycle Bin** via Electron's native `shell.trashItem`, so you can restore them anytime. Locked/open files are detected beforehand via the Windows Restart Manager (`rstrtmgr.dll`).
+- **Protected folders are off-limits.** Drive roots, `C:\Windows`, `C:\Program Files`, `C:\ProgramData`, `AppData`, and standard user profile folders cannot be trashed as a whole.
+- **100% Local.** Runs entirely on your machine, never goes online, and collects zero telemetry.
 
-## Install
+## Run & Build on Windows
 
-Requires macOS 13 or later, on Apple Silicon or Intel.
+### Option 1: Packaged Desktop Client
 
-1. Download the zip from [Releases](https://github.com/deronendless/diskboard/releases): `arm64` for Apple Silicon, `x64` for Intel.
-2. Unzip it and move `Diskboard.app` to `/Applications`.
-3. The app isn't notarized. After the first launch is blocked, click **Open Anyway** in **System Settings → Privacy & Security**, or run `xattr -dr com.apple.quarantine /Applications/Diskboard.app`.
-4. Add the app under **System Settings → Privacy & Security → Full Disk Access**, so it can measure protected folders.
+- **Unpacked Desktop App**: Run `dist\win-unpacked\Diskboard.exe` directly (right-click → **Run as administrator** to scan protected system folders).
+- **Windows Installer**: Run `dist\Diskboard-Setup-1.4.0.exe` to install Diskboard with Desktop & Start Menu shortcuts.
 
-The dashboard opens in your browser. Quit it from the sidebar.
+### Option 2: From Source
 
-**From source** (needs [Bun](https://bun.sh) 1.3+):
-
-```bash
-git clone https://github.com/deronendless/diskboard.git && cd diskboard
-bun install
-bun run start   # or: bun run demo — made-up data, no scanning
+```powershell
+cd diskboard
+pnpm install          # install dependencies
+pnpm run start        # launch Electron desktop window directly
+pnpm run demo         # launch Electron desktop window with demo C: & D: data
+pnpm run test         # run unit test suite
+pnpm run build        # package dist\win-unpacked\Diskboard.exe & Diskboard-Setup-1.4.0.exe
 ```
 
-## Custom rules
+## Custom Rules
 
-Add, override or turn off rules in `~/Library/Application Support/diskboard/rules.yaml`. The fields are documented at the top of [`default-rules.yaml`](src/server/default-rules.yaml); there's an example in [CONTRIBUTING.md](CONTRIBUTING.md#custom-rules--自定义规则).
-
-## Contributing
-
-Bug reports and new cleanup rules are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Add, override, or disable rules in `%LOCALAPPDATA%\diskboard\rules.yaml`. All fields are documented at the top of [`default-rules.yaml`](src/server/default-rules.yaml).
 
 ## License
 

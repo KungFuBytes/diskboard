@@ -1,36 +1,14 @@
-# diskboard 内置规则 / Built-in rules
+# diskboard 内置规则（Windows 版） / Built-in rules for Windows
 #
-# 用户规则放在数据目录的 rules.yaml（默认 ~/Library/Application Support/diskboard/rules.yaml），
+# 用户规则放在数据目录的 rules.yaml（默认 %LOCALAPPDATA%\diskboard\rules.yaml），
 # 格式相同：id 相同的规则会覆盖内置规则，写 `disabled: true` 可以关闭某条内置规则。
-# Your own rules go in rules.yaml in the data folder (default ~/Library/Application Support/diskboard/rules.yaml),
+# Your own rules go in rules.yaml in the data folder (default %LOCALAPPDATA%\diskboard\rules.yaml),
 # in the same format. A rule with the same id replaces the built-in one; `disabled: true` turns a built-in rule off.
 #
-# 字段 / Fields：
-#   id           唯一标识 / unique id
-#   name         显示名称 / display name
-#   category     分类 / category：cache 缓存 / dev 开发工具 / sdk 模拟器与 SDK / apps 应用 /
-#                media 媒体 / docs 文档 / system 系统 / other 其他
-#   risk         safe 安全 / caution 谨慎 / danger 危险（只展示 / shown only）/ info 仅用于分类 (categorizing only)
-#   description  这是什么、删了会怎样 / what it is and what you lose by removing it
-#   paths        目录路径模式：~ 表示家目录，* 匹配一层中的任意名字，
-#                **/名字 匹配任意深度下的该名字（嵌套在同名目录里的不重复匹配）
-#                folder patterns: ~ is your home folder, * matches any name in one level,
-#                **/name matches that name at any depth (not again inside a match)
-#   exclude      排除的路径模式，dir/** 表示该目录及其下所有内容 / patterns to skip; dir/** means the folder and everything in it
-#   files        改为匹配文件：under 目录列表、ext 扩展名、minSize、olderThanDays、by（mtime/atime）
-#                match files instead: under (folders), ext (extensions), minSize, olderThanDays, by (mtime/atime)
-#   minSize      小于此大小的不列出，例如 10MB、1GB / skip anything smaller, e.g. 10MB, 1GB
-#   olderThanDays  子树内最后修改时间早于 N 天才列出 / only list it if nothing inside changed in N days
-#   ageFrom      olderThanDays 按这个文件（相对匹配目录）的修改时间算 / measure olderThanDays from this file's mtime (relative to the match)
-#   label        显示名，从匹配目录里的 XML plist 读一个键：{ file, key } / display name read from a key in an XML plist inside the match
-#   frees        命令能腾出多少：all（默认，整项删掉）或 some（只删一部分，要运行后才知道）/ how much the command frees: all (default) or some
-#   resolve      每一项命令要的 ID 从哪里查（simRuntime、pnpmStore），命令里用 {id} / where each item's {id} comes from
-#   requires     相对匹配目录的路径，都存在才算匹配，例如 ../Cargo.toml / paths relative to the match that must exist, e.g. ../Cargo.toml
-#   worktrees    true 表示匹配 git worktree（从主仓库登记的位置找），命令里 {repo} 是主仓库 / true matches git worktrees found through their main repo; {repo} in the command is the main repo
-#   cleanup      trash 移到废纸篓 / command 显示命令 / none 不清理 (trash / show a command / no cleanup)
-#   command      cleanup 为 command 时的命令，可用 {path}、{parent}、{name}、{id}、{repo} 占位；diskboard 会在登录 shell 里运行它，不能等待输入 / the command for cleanup: command, with {path}, {parent}, {name}, {id} and {repo} filled in; diskboard runs it in a login shell with no input
-#   hint         补充说明 / extra note
-#   en           英文界面用的 name、description、hint / name, description and hint for the English UI
+# 路径全部使用正斜杠 `/`：
+# - `~` 表示当前用户主目录（如 `C:/Users/me`），也支持 `%LOCALAPPDATA%`、`%APPDATA%`、`%PROGRAMDATA%`、`%SYSTEMDRIVE%`
+# - `{root}` 表示当前扫描的盘符根（如 `C:/` 或 `D:/`）
+# - 以 `**/` 开头的模式（如 `**/node_modules`）会在当前扫描的整个磁盘卷中匹配（跨 C:/、D:/ 等任意盘符均生效）
 
 rules:
   # ---------- 危险：只展示 ----------
@@ -38,7 +16,7 @@ rules:
     name: AI 工具数据
     category: dev
     risk: danger
-    description: Claude、Codex 和各 AI IDE 的会话记录、配置与登录状态。删除会丢失历史会话和设置。
+    description: Claude、Codex 和各 AI IDE 的会话记录、配置与登录状态。直接删除会丢失历史会话和设置。
     paths:
       - ~/.claude
       - ~/.codex
@@ -54,7 +32,9 @@ rules:
       - ~/.zcode
       - ~/.kimi-work
       - ~/.t3
-      - ~/Library/Application Support/Claude
+      - ~/AppData/Roaming/Claude
+      - ~/AppData/Roaming/Cursor
+      - ~/AppData/Roaming/Windsurf
     cleanup: none
     hint: 如需瘦身，请在对应工具里清理历史会话，不要直接删目录。
     en:
@@ -62,253 +42,244 @@ rules:
       description: Sessions, settings and sign-ins of Claude, Codex and AI IDEs. Deleting them loses your history and settings.
       hint: To save space, clear old sessions inside each tool instead of deleting the folder.
 
-  # ---------- 应用残留 ----------
-  - id: app-upgrade-backup
-    name: 应用升级备份
-    category: apps
-    risk: caution
-    description: 应用升级时留下的旧版本备份（例如 Docker 的 Docker.raw 虚拟磁盘）。确认新版本工作正常后通常可以删除。
+  # ---------- Windows 临时文件与系统缓存 ----------
+  - id: win-temp
+    name: 用户临时目录（Temp）
+    category: cache
+    risk: safe
+    description: 安装程序、解压工具和日常软件在 %TEMP% 下留下的临时目录。正在被程序占用的文件会被自动跳过。
     paths:
-      - ~/Library/Application Support/*-upgrade-backup-*
+      - ~/AppData/Local/Temp/*
+    minSize: 10MB
+    olderThanDays: 3
+    cleanup: trash
+    en:
+      name: User Temp folders
+      description: Temporary folders left in %TEMP% by installers, archivers and apps. Files currently in use are skipped automatically.
+
+  - id: system-temp
+    name: 系统临时目录
+    category: system
+    risk: safe
+    description: Windows 系统服务和安装程序写入的临时文件。如果提示无权限，请以管理员身份运行 diskboard。
+    paths:
+      - C:/Windows/Temp/*
+    minSize: 10MB
+    olderThanDays: 3
+    cleanup: trash
+    en:
+      name: System Temp folders
+      description: Temporary files written by Windows services and installers. Run diskboard as Administrator if permission is denied.
+
+  - id: win-update-cache
+    name: Windows 更新下载缓存
+    category: system
+    risk: safe
+    description: Windows Update 已下载的更新安装包缓存，更新安装完成后不再需要。通常需要管理员权限清理。
+    paths:
+      - C:/Windows/SoftwareDistribution/Download/*
+    minSize: 50MB
+    cleanup: trash
+    en:
+      name: Windows Update download cache
+      description: Downloaded update packages cached by Windows Update, no longer needed once updates are installed. Usually requires Administrator rights.
+
+  - id: crash-dumps
+    name: 崩溃转储与错误报告
+    category: system
+    risk: safe
+    description: 程序崩溃时生成的内存转储（.dmp）和 Windows 错误报告（WER），仅在调试崩溃原因时需要。
+    paths:
+      - ~/AppData/Local/CrashDumps
+      - ~/AppData/Local/Microsoft/Windows/WER/*
+      - C:/ProgramData/Microsoft/Windows/WER/*
     minSize: 10MB
     cleanup: trash
     en:
-      name: App upgrade backups
-      description: Backups of the old version left by an app upgrade (such as Docker's Docker.raw disk image). Usually safe to delete once the new version works.
+      name: Crash dumps and error reports
+      description: Application crash dumps and Windows Error Reporting archives, only needed when troubleshooting crashes.
+
+  - id: shader-cache
+    name: 显卡与 DirectX 着色器缓存
+    category: cache
+    risk: safe
+    description: DirectX、NVIDIA 和 AMD 驱动编译好的着色器缓存，删除后游戏和图形应用会在启动时自动重新生成。
+    paths:
+      - ~/AppData/Local/D3DSCache
+      - ~/AppData/Local/NVIDIA/DXCache
+      - ~/AppData/Local/NVIDIA/GLCache
+      - ~/AppData/Local/AMD/DxCache
+    minSize: 10MB
+    cleanup: trash
+    en:
+      name: GPU and DirectX shader caches
+      description: Compiled shader caches created by DirectX, NVIDIA and AMD drivers. Games and graphics apps rebuild them automatically.
+
+  # ---------- 应用残留 ----------
+  - id: app-upgrade-backup
+    name: 应用更新器残留包
+    category: apps
+    risk: caution
+    description: Electron / Squirrel 等桌面应用自动更新后留下的安装包与旧版本备份，确认应用运行正常后可以清理。
+    paths:
+      - ~/AppData/Local/*-updater
+      - ~/AppData/Local/SquirrelTemp
+      - ~/AppData/Local/*-upgrade-backup-*
+    minSize: 10MB
+    cleanup: trash
+    en:
+      name: App updater leftovers
+      description: Installer packages and backups left behind by desktop app updaters (such as Electron and Squirrel). Safe to remove once apps work normally.
 
   # ---------- 容器与虚拟机 ----------
   - id: docker-vm
-    name: Docker 虚拟磁盘
+    name: Docker Desktop 虚拟磁盘
     category: dev
     risk: caution
-    description: Docker Desktop、OrbStack 或 Colima 的虚拟磁盘，里面是镜像、容器和数据卷。直接删文件会丢掉所有容器数据。
+    description: Docker Desktop（WSL2 或 Hyper-V）的虚拟磁盘，存放镜像、容器和数据卷。直接删 ext4.vhdx 会丢掉所有容器数据。
     paths:
-      - ~/Library/Containers/com.docker.docker
-      - ~/Library/Group Containers/HUAQ24HBR6.dev.orbstack/data
-      - ~/.colima
+      - ~/AppData/Local/Docker/wsl/data
+      - ~/AppData/Local/Docker/wsl/disk
+      - C:/ProgramData/DockerDesktop/vm-data
     cleanup: command
     command: docker system prune -a -f
     frees: some
-    hint: 删除所有没在用的镜像、已停止的容器和构建缓存，数据卷不动。Docker 要先启动；虚拟磁盘文件不一定马上变小。
+    hint: 删除所有没在用的镜像、已停止的容器和构建缓存，数据卷不动。Docker Desktop 要先启动；WSL2 虚拟磁盘文件可能需要重启 WSL 后才收缩。
     en:
-      name: Docker disk image
-      description: The virtual disk of Docker Desktop, OrbStack or Colima, with your images, containers and volumes. Deleting the file loses all container data.
-      hint: Removes all unused images, stopped containers and build cache; volumes are kept. Docker must be running, and the disk image may not shrink right away.
+      name: Docker Desktop virtual disk
+      description: The WSL2 or Hyper-V virtual disk of Docker Desktop holding images, containers and volumes. Deleting the .vhdx file loses all container data.
+      hint: Removes unused images, stopped containers and build cache while keeping volumes. Docker Desktop must be running; WSL2 virtual disks may not shrink immediately.
+
+  - id: wsl-distros
+    name: WSL2 Linux 发行版虚拟磁盘
+    category: dev
+    risk: caution
+    description: WSL2 安装的 Linux 子系统完整磁盘镜像（ext4.vhdx）。直接删除会彻底抹掉对应的 Linux 系统与里面的文件。
+    paths:
+      - ~/AppData/Local/Packages/*CanonicalGroupLimited*/LocalState
+      - ~/AppData/Local/wsl/*
+    minSize: 500MB
+    cleanup: none
+    hint: 请在 WSL 终端内部清理不需要的文件；不再使用的发行版用 wsl --unregister <名称> 卸载。
+    en:
+      name: WSL2 Linux virtual disks
+      description: Full virtual disks (ext4.vhdx) of WSL2 Linux distributions. Deleting the folder wipes that Linux installation and all its files.
+      hint: Clean unused files inside the WSL terminal, or run wsl --unregister <distro> for distributions you no longer need.
 
   # ---------- 模拟器与 SDK ----------
-  - id: sim-runtimes
-    name: iOS 模拟器运行时
-    category: sdk
-    risk: caution
-    description: Xcode 下载的模拟器系统镜像，每个 5–20GB。不再调试的系统版本可以删除，需要时可在 Xcode 里重新下载。
-    paths:
-      - /System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime/*
-      - /Library/Developer/CoreSimulator/Cryptex/Images/bundle/*
-    minSize: 100MB
-    cleanup: command
-    resolve: simRuntime
-    command: xcrun simctl runtime delete {id}
-    hint: 没有对应命令的项，在 Xcode 的设置 → Components 里删除。
-    en:
-      name: iOS simulator runtimes
-      hint: For items without a command, delete them in Xcode → Settings → Components.
-      description: Simulator system images downloaded by Xcode, 5–20 GB each. Remove the OS versions you no longer test on; Xcode can download them again.
-
-  - id: sim-devices
-    name: 闲置的模拟器设备
-    category: sdk
-    risk: caution
-    description: 30 天没用过的模拟器设备，每个设备里有装过的 App 和数据。删除后可以在 Xcode 里重新创建；运行时已删除的失效设备也会列在这里。
-    paths:
-      - ~/Library/Developer/CoreSimulator/Devices/*
-    minSize: 200MB
-    olderThanDays: 30
-    # 系统会定期动设备里的 data/tmp，用只在启动时更新的 device.plist 判断多久没用
-    ageFrom: device.plist
-    label:
-      file: device.plist
-      key: name
-    cleanup: command
-    command: xcrun simctl delete {name}
-    en:
-      name: Idle simulator devices
-      description: Simulator devices unused for 30 days, each holding its installed apps and data. Xcode can create them again. Unavailable devices (whose runtime was removed) show up here too.
-
-  - id: sim-caches
-    name: 模拟器缓存
-    category: sdk
-    risk: safe
-    description: CoreSimulator 的缓存，删除后会自动重建。
-    paths:
-      - ~/Library/Developer/CoreSimulator/Caches
-    minSize: 10MB
-    cleanup: trash
-    en:
-      name: Simulator caches
-      description: CoreSimulator's cache. It's rebuilt automatically.
-
-  - id: xcode-derived-data
-    name: Xcode DerivedData
-    category: sdk
-    risk: safe
-    description: Xcode 的编译中间产物和索引。删除后下次编译会重新生成，首次编译变慢。
-    paths:
-      - ~/Library/Developer/Xcode/DerivedData
-    minSize: 10MB
-    cleanup: trash
-    en:
-      name: Xcode DerivedData
-      description: Xcode's intermediate build files and indexes. They're rebuilt on the next build, which will be slower.
-
-  - id: xcode-device-support
-    name: iOS DeviceSupport
-    category: sdk
-    risk: safe
-    description: 连接真机调试时下载的符号文件，每个系统版本一份。旧版本可以删除，再次连接该版本设备时会重新下载。
-    paths:
-      - ~/Library/Developer/Xcode/iOS DeviceSupport/*
-      - ~/Library/Developer/Xcode/watchOS DeviceSupport/*
-    minSize: 10MB
-    cleanup: trash
-    en:
-      name: iOS DeviceSupport
-      description: Debug symbols downloaded when you debug on a device, one set per OS version. Old ones can go; they're downloaded again when you connect a device on that version.
-
-  - id: xcode-archives
-    name: Xcode Archives
-    category: sdk
-    risk: caution
-    description: 打包归档。已上架版本的归档里有调试符号，排查线上崩溃时可能需要。
-    paths:
-      - ~/Library/Developer/Xcode/Archives/*
-    minSize: 10MB
-    cleanup: trash
-    en:
-      name: Xcode Archives
-      description: Build archives. Archives of released versions hold the debug symbols you may need to investigate crashes.
-
   - id: android-avd
     name: Android 模拟器
     category: sdk
     risk: caution
-    description: Android 模拟器镜像和数据，删除后需要在 Android Studio 里重新创建。
+    description: Android 模拟器虚拟设备镜像和数据，删除后需要在 Android Studio 里重新创建。
     paths:
       - ~/.android/avd/*.avd
     minSize: 100MB
     cleanup: trash
     en:
       name: Android emulators
-      description: Android emulator images and data. You'll need to create them again in Android Studio.
-
-  - id: xcode-previews
-    name: SwiftUI 预览模拟器
-    category: sdk
-    risk: safe
-    description: Xcode 为 SwiftUI 预览单独创建的模拟器设备，下次预览时会重新创建。
-    paths:
-      - ~/Library/Developer/Xcode/UserData/Previews
-    minSize: 100MB
-    cleanup: command
-    command: xcrun simctl --set previews delete all
-    en:
-      name: SwiftUI preview simulators
-      description: Simulator devices Xcode creates for SwiftUI previews. They're created again the next time you preview.
+      description: Android emulator device images and data. You'll need to recreate them in Android Studio.
 
   - id: android-system-images
     name: Android 系统镜像
     category: sdk
     risk: caution
-    description: Android SDK 下载的模拟器系统镜像，每个 API 版本一份，常常好几 GB。不再用的版本可以删，需要时在 Android Studio 的 SDK Manager 里重新下载。
+    description: Android SDK 下载的模拟器系统镜像，每个 API 版本一份，通常数 GB。不再用的版本可删除，需要时在 SDK Manager 重新下载。
     paths:
-      - ~/Library/Android/sdk/system-images/*
+      - ~/AppData/Local/Android/Sdk/system-images/*
     minSize: 500MB
     cleanup: trash
     en:
       name: Android system images
-      description: Emulator system images downloaded by the Android SDK, one per API level and often several GB each. Remove the levels you no longer use; Android Studio's SDK Manager can download them again.
+      description: Emulator system images downloaded by the Android SDK, one per API level and often several GB each. Remove unused levels; SDK Manager can download them again.
+
+  - id: vs-package-cache
+    name: Visual Studio 安装包缓存
+    category: sdk
+    risk: caution
+    description: Visual Studio Installer 保留的组件安装包缓存，修复或修改 Visual Studio 组件时会用到。
+    paths:
+      - C:/ProgramData/Microsoft/VisualStudio/Packages
+    minSize: 500MB
+    cleanup: none
+    hint: 建议打开 Visual Studio Installer，在对应版本的「更多 → 修复/修改」或取消保留下载缓存后清理。
+    en:
+      name: Visual Studio installer cache
+      description: Component packages cached by Visual Studio Installer for modifying or repairing Visual Studio.
+      hint: Manage or disable installation cache inside Visual Studio Installer rather than deleting this folder directly.
 
   - id: iphone-backups
     name: iPhone 和 iPad 备份
     category: other
     risk: caution
-    description: 用 Finder 备份到这台 Mac 的 iPhone、iPad 完整备份，每个设备一份。旧设备的备份通常可以删；删之前确认不再需要用它恢复。
+    description: iTunes 或「Apple 设备」应用保存在电脑上的整机备份。旧设备的备份通常可删，删前确认不再需要恢复。
     paths:
-      - ~/Library/Application Support/MobileSync/Backup/*
+      - ~/Apple/MobileSync/Backup/*
+      - ~/AppData/Roaming/Apple Computer/MobileSync/Backup/*
     minSize: 500MB
     cleanup: trash
-    hint: 也可以在 Finder 里选中设备，点「管理备份」删除。
+    hint: 也可以在 iTunes 或「Apple 设备」应用里管理并删除备份。
     en:
       name: iPhone and iPad backups
-      description: Full backups of iPhones and iPads made with Finder, one per device. Backups of old devices can usually go; make sure you won't need to restore from them.
-      hint: You can also select the device in Finder and click Manage Backups.
+      description: Full device backups made with iTunes or Apple Devices on Windows. Backups of old devices can usually go once you no longer need them.
+      hint: You can also manage and delete backups inside iTunes or the Apple Devices app.
 
   # ---------- 聊天软件（只展示，在软件里清理） ----------
   - id: wechat-files
     name: 微信聊天文件
     category: apps
     risk: caution
-    description: 微信的聊天记录、图片、视频和收到的文件。直接删目录会让微信里的记录打不开。
+    description: 微信电脑版的聊天记录、图片、视频和接收的文件。直接删目录会导致微信里的历史记录和附件无法打开。
     paths:
-      - ~/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files
-      - ~/Library/Containers/com.tencent.xinWeChat/Data/Library/Application Support/com.tencent.xinWeChat
+      - ~/Documents/WeChat Files
+      - ~/Documents/xwechat_files
     minSize: 500MB
     cleanup: none
-    hint: 在微信「设置 → 通用 → 存储空间」里按聊天清理。
+    hint: 在微信「设置 → 存储空间管理」里按会话清理缓存和文件。
     en:
       name: WeChat chat files
-      description: WeChat's chat history, photos, videos and received files. Deleting the folder breaks them inside WeChat.
-      hint: Clean them per chat in WeChat under Settings → General → Storage.
+      description: WeChat desktop chat history, photos, videos and received files. Deleting the folder breaks them inside WeChat.
+      hint: Clean cache and chat files per conversation in WeChat under Settings → Storage.
 
   - id: qq-files
     name: QQ 聊天文件
     category: apps
     risk: caution
-    description: QQ 的聊天记录、图片、视频和收到的文件。直接删目录会让 QQ 里的记录打不开。
+    description: QQ 电脑版的聊天记录、图片、视频和接收的文件。直接删目录会导致记录无法查看。
     paths:
-      - ~/Library/Containers/com.tencent.qq/Data/Library/Application Support/QQ
+      - ~/Documents/Tencent Files
     minSize: 500MB
     cleanup: none
-    hint: 在 QQ 的设置里找「存储空间管理」清理。
+    hint: 在 QQ「设置 → 存储管理」里清理缓存和大文件。
     en:
       name: QQ chat files
-      description: QQ's chat history, photos, videos and received files. Deleting the folder breaks them inside QQ.
-      hint: Use the storage management option in QQ's settings.
+      description: QQ desktop chat history, photos, videos and received files. Deleting the folder breaks them inside QQ.
+      hint: Use Storage Management in QQ settings to clear cache and received files.
 
   - id: wecom-files
     name: 企业微信聊天文件
     category: apps
     risk: caution
-    description: 企业微信的聊天记录和收到的文件。直接删目录会让企业微信里的记录打不开。
+    description: 企业微信保存的聊天记录和接收的办公文件。直接删目录会导致企业微信内的文件失效。
     paths:
-      - ~/Library/Containers/com.tencent.WeWorkMac/Data/Documents/Profiles
+      - ~/Documents/WXWork
     minSize: 500MB
     cleanup: none
-    hint: 在企业微信的设置里清理缓存和文件。
+    hint: 在企业微信「设置 → 文档/文件管理 → 存储空间」里清理。
     en:
       name: WeCom chat files
-      description: WeCom's chat history and received files. Deleting the folder breaks them inside WeCom.
-      hint: Clear the cache and files in WeCom's settings.
+      description: WeCom chat history and received work files. Deleting the folder breaks them inside WeCom.
+      hint: Clear cache and files in WeCom under Settings → Storage.
 
-  # ---------- 包管理器缓存（特定规则放在通用缓存前面） ----------
-  - id: homebrew-cache
-    name: Homebrew 缓存
-    category: cache
-    risk: safe
-    description: Homebrew 下载的安装包。
-    paths:
-      - ~/Library/Caches/Homebrew
-    minSize: 10MB
-    cleanup: trash
-    en:
-      name: Homebrew cache
-      description: Packages downloaded by Homebrew.
-
+  # ---------- 包管理器与开发工具缓存 ----------
   - id: npm-cache
     name: npm 缓存
     category: cache
     risk: safe
-    description: npm 下载缓存，删除后安装依赖时会重新下载。
+    description: npm 下载包缓存，删除后安装依赖时会自动重新下载。
     paths:
+      - ~/AppData/Local/npm-cache/_cacache
+      - ~/AppData/Roaming/npm-cache/_cacache
       - ~/.npm/_cacache
     minSize: 10MB
     cleanup: trash
@@ -320,92 +291,108 @@ rules:
     name: 旧版 pnpm 存储
     category: cache
     risk: caution
-    description: pnpm 7–9 用的存储（v3），30 天没改动才列出。在 package.json 里锁定 pnpm 7–9 的项目还在用它。
+    description: pnpm 7–9 使用的旧存储（v3），30 天未改动才列出。锁定旧版 pnpm 的项目下次安装会重新下载依赖。
     paths:
-      - ~/Library/pnpm/store/v3
+      - ~/AppData/Local/pnpm/store/v3
       - ~/.pnpm-store/v3
-      - ~/.local/share/pnpm/store/v3
+      - "{root}/.pnpm-store/v3"
     minSize: 10MB
     olderThanDays: 30
     cleanup: trash
-    hint: 删掉后不会弄坏项目，但锁定 pnpm 7–9 的项目下次 pnpm install 要重新下载全部依赖。只想删没人用的包，用下面「pnpm 存储」的清理。
+    hint: 删掉后不会破坏现有项目的 node_modules；只想删无人引用的包可用下面「pnpm 存储」的 prune 命令。
     en:
       name: Old pnpm store
-      description: The store (v3) used by pnpm 7–9, listed after 30 days without changes. Projects pinned to pnpm 7–9 in package.json still use it.
-      hint: Projects won't break, but those pinned to pnpm 7–9 will download all their packages again on the next pnpm install. To remove only unused packages, use the pnpm store cleanup instead.
+      description: The v3 store used by pnpm 7–9, listed after 30 days without changes. Projects pinned to pnpm 7–9 will re-download packages on next install.
+      hint: Existing projects won't break. To remove only unreferenced packages, use the pnpm store prune command below.
 
   - id: pnpm-store
-    name: pnpm 存储
+    name: pnpm 全局存储
     category: cache
     risk: safe
-    description: pnpm 的全局内容寻址存储，每个 pnpm 大版本一个目录（v3 是 pnpm 7–9，v10、v11 是同名版本）。用对应版本的 pnpm 运行 prune，只删除没有任何项目引用的包。
+    description: pnpm 的内容寻址包存储（按大版本分目录，通常位于系统盘或项目所在盘根目录的 .pnpm-store）。运行 prune 只清理没有任何项目硬链接引用的包。
     paths:
-      - ~/Library/pnpm/store/*
+      - ~/AppData/Local/pnpm/store/*
       - ~/.pnpm-store/*
-      - ~/.local/share/pnpm/store/*
+      - "{root}/.pnpm-store/*"
     minSize: 10MB
     cleanup: command
     resolve: pnpmStore
     command: npx -y pnpm@{id} store prune --store-dir {parent}
     frees: some
-    hint: 项目都还在用这些包时，prune 可能一点也删不掉。
+    hint: 如果磁盘上的项目仍在引用这些包，prune 可能不会释放空间。
     en:
       name: pnpm store
-      description: pnpm's global content-addressable store, one folder per major pnpm version (v3 is pnpm 7–9; v10 and v11 match their versions). prune runs with the matching pnpm and only removes packages no project uses.
-      hint: If your projects still use these packages, prune may free nothing.
+      description: pnpm's content-addressable store, one folder per major pnpm version. prune only removes packages not referenced by any project on this drive.
+      hint: If existing projects still reference these packages, prune may free nothing.
 
   - id: bun-cache
     name: Bun 缓存
     category: cache
     risk: safe
-    description: Bun 的安装缓存，删除后安装依赖时会重新下载。
+    description: Bun 的包下载与安装缓存，删除后下次 bun install 时会重新下载。
     paths:
       - ~/.bun/install/cache
     minSize: 10MB
     cleanup: trash
     en:
       name: Bun cache
-      description: Bun's install cache. Packages are downloaded again on the next install.
+      description: Bun's package install cache. Packages are downloaded again on the next install.
 
   - id: yarn-cache
     name: Yarn 缓存
     category: cache
     risk: safe
-    description: Yarn 下载的包，删除后安装依赖时会重新下载。
+    description: Yarn 下载的依赖包缓存，删除后安装依赖时会重新下载。
     paths:
-      - ~/Library/Caches/Yarn
+      - ~/AppData/Local/Yarn/Cache
       - ~/.yarn/berry/cache
     minSize: 10MB
     cleanup: trash
     en:
       name: Yarn cache
-      description: Packages downloaded by Yarn. They're downloaded again when you install.
+      description: Packages cached by Yarn. They're downloaded again when you install.
 
-  - id: cocoapods-cache
-    name: CocoaPods 缓存
+  - id: pip-cache
+    name: pip 与 uv 缓存
     category: cache
     risk: safe
-    description: CocoaPods 下载的依赖，删除后 pod install 时会重新下载。
+    description: Python pip 与 uv 下载的 wheel 和源码包缓存，已装入虚拟环境的库不受影响。
     paths:
-      - ~/Library/Caches/CocoaPods
+      - ~/AppData/Local/pip/Cache
+      - ~/AppData/Local/uv/cache
     minSize: 10MB
     cleanup: trash
     en:
-      name: CocoaPods cache
-      description: Pods downloaded by CocoaPods. They're downloaded again on pod install.
+      name: pip and uv cache
+      description: Python wheel and source archives cached by pip and uv. Installed packages in your environments aren't affected.
+
+  - id: nuget-cache
+    name: NuGet 包缓存
+    category: cache
+    risk: safe
+    description: .NET / Visual Studio 下载的全局 NuGet 包缓存，删除后构建项目时会自动恢复所需的包。
+    paths:
+      - ~/.nuget/packages
+      - ~/AppData/Local/NuGet/v3-cache
+    minSize: 50MB
+    cleanup: trash
+    en:
+      name: NuGet package cache
+      description: Global NuGet packages cached by .NET and Visual Studio. Needed packages are restored automatically on the next build.
 
   - id: conda-pkgs
     name: Conda 包缓存
     category: cache
     risk: safe
-    description: Conda 下载的安装包和解压后的副本，已装进环境的包不受影响。
+    description: Conda 下载的安装包和解压副本，已创建的虚拟环境不受影响。
     paths:
       - ~/miniconda3/pkgs
       - ~/anaconda3/pkgs
       - ~/miniforge3/pkgs
-      - ~/mambaforge/pkgs
-      - ~/opt/miniconda3/pkgs
-      - ~/opt/anaconda3/pkgs
+      - ~/AppData/Local/miniconda3/pkgs
+      - ~/AppData/Local/anaconda3/pkgs
+      - C:/ProgramData/miniconda3/pkgs
+      - C:/ProgramData/anaconda3/pkgs
     minSize: 100MB
     cleanup: command
     command: conda clean --all -y
@@ -418,7 +405,7 @@ rules:
     name: Go 模块缓存
     category: cache
     risk: safe
-    description: Go 下载的依赖模块，删除后构建时会重新下载。
+    description: Go 下载的依赖模块缓存，删除后构建时会重新下载。
     paths:
       - ~/go/pkg/mod
     minSize: 100MB
@@ -434,6 +421,7 @@ rules:
     risk: safe
     description: pub 下载的 Flutter 和 Dart 包，删除后 pub get 时会重新下载。
     paths:
+      - ~/AppData/Local/Pub/Cache
       - ~/.pub-cache
     minSize: 100MB
     cleanup: command
@@ -446,7 +434,7 @@ rules:
     name: Cargo 下载缓存
     category: cache
     risk: safe
-    description: Cargo 下载的 crate 压缩包、解压的源码和 git 依赖，删除后构建时会重新下载。
+    description: Rust Cargo 下载的 crate 压缩包、解压源码和 git 依赖缓存，删除后构建时会重新下载。
     paths:
       - ~/.cargo/registry/cache
       - ~/.cargo/registry/src
@@ -455,13 +443,13 @@ rules:
     cleanup: trash
     en:
       name: Cargo download cache
-      description: Crates, unpacked sources and git dependencies downloaded by Cargo. They're downloaded again when you build.
+      description: Crates, unpacked sources and git dependencies cached by Cargo. They're downloaded again when you build.
 
   - id: gradle-cache
     name: Gradle 缓存
     category: cache
     risk: safe
-    description: Gradle 依赖和构建缓存，删除后下次构建会重新下载。
+    description: Gradle 依赖与构建缓存，删除后下次构建会重新下载。
     paths:
       - ~/.gradle/caches
       - ~/.gradle/wrapper/dists
@@ -482,113 +470,133 @@ rules:
     cleanup: trash
     en:
       name: Maven local repository
-      description: Dependencies downloaded by Maven. They need to be downloaded again; packages from offline or private repositories may be hard to get back.
+      description: Dependencies downloaded by Maven. Packages from offline or private repositories may be hard to fetch again.
 
-  - id: xdg-cache
-    name: 命令行工具缓存（~/.cache）
+  - id: scoop-cache
+    name: Scoop 安装包缓存
     category: cache
     risk: safe
-    description: uv、pip、Hugging Face 等工具的缓存。删除后需要时会重新下载，模型类缓存可能很大、重新下载较慢。
+    description: Scoop 命令行包管理器下载的历史安装包缓存，已安装的软件不受影响。
+    paths:
+      - ~/scoop/cache
+    minSize: 10MB
+    cleanup: trash
+    en:
+      name: Scoop download cache
+      description: Installer archives cached by Scoop. Installed apps aren't affected.
+
+  - id: playwright-browsers
+    name: Playwright 浏览器内核缓存
+    category: cache
+    risk: safe
+    description: Playwright 自动化测试下载的无头浏览器内核（每个版本数百 MB），需要时运行 npx playwright install 即可重装。
+    paths:
+      - ~/AppData/Local/ms-playwright
+    minSize: 100MB
+    cleanup: trash
+    en:
+      name: Playwright browser binaries
+      description: Headless browser binaries downloaded by Playwright. Run npx playwright install when you need them again.
+
+  - id: xdg-cache
+    name: 命令行与模型缓存（~/.cache）
+    category: cache
+    risk: safe
+    description: Hugging Face、Whisper、pre-commit 等工具存放在 ~/.cache 的缓存。模型类缓存较大，重新下载较耗时。
     paths:
       - ~/.cache/*
     minSize: 10MB
     cleanup: trash
     en:
-      name: Command-line tool caches (~/.cache)
-      description: Caches of tools such as uv, pip and Hugging Face. They're downloaded again when needed; model caches can be large and slow to download.
+      name: CLI and model caches (~/.cache)
+      description: Caches kept under ~/.cache by tools such as Hugging Face, Whisper and pre-commit. Model caches can be large to re-download.
 
   - id: jetbrains-old
     name: JetBrains 旧版本数据
     category: dev
     risk: caution
-    description: JetBrains IDE 升级后留下的旧版本设置、缓存和日志，90 天没有改动过。确认不再用这些旧版本后可以删除。
+    description: JetBrains IDE 升级后留下的旧版本索引、缓存与设置，90 天未改动。确认不再使用对应旧版本后可删除。
     paths:
-      - ~/Library/Application Support/JetBrains/*
-      - ~/Library/Caches/JetBrains/*
-      - ~/Library/Logs/JetBrains/*
+      - ~/AppData/Local/JetBrains/*
+      - ~/AppData/Roaming/JetBrains/*
     exclude:
-      - ~/Library/Application Support/JetBrains/Toolbox/**
+      - ~/AppData/Local/JetBrains/Toolbox/**
+      - ~/AppData/Roaming/JetBrains/Toolbox/**
     minSize: 50MB
     olderThanDays: 90
     cleanup: trash
-    hint: 在 IDE 的「Help → Delete Leftover IDE Directories」里也能清理。
+    hint: 在 IDE 的「Help → Delete Leftover IDE Directories」里也能一键清理。
     en:
       name: Old JetBrains IDE data
-      description: Settings, caches and logs left by older JetBrains IDE versions, unchanged for 90 days. Remove them once you no longer use those versions.
-      hint: You can also use Help → Delete Leftover IDE Directories in the IDE.
+      description: Indexes, caches and settings left by older JetBrains IDE versions, unchanged for 90 days. Remove them once you no longer use those versions.
+      hint: You can also use Help → Delete Leftover IDE Directories inside the IDE.
 
-  - id: container-caches
-    name: 沙盒应用缓存
+  - id: browser-caches
+    name: 浏览器网页缓存
     category: cache
     risk: safe
-    description: 从 App Store 等渠道安装的沙盒应用（微信、QQ 等）的缓存，删除后应用会按需重建。应用正在运行时最好先退出。
+    description: Chrome 与 Edge 的网页及脚本编译缓存（不含书签、密码与登录 Cookie），清理前请先关闭对应浏览器。
     paths:
-      - ~/Library/Containers/*/Data/Library/Caches
-      - ~/Library/Group Containers/*/Library/Caches
+      - ~/AppData/Local/Google/Chrome/User Data/*/Cache
+      - ~/AppData/Local/Google/Chrome/User Data/*/Code Cache
+      - ~/AppData/Local/Microsoft/Edge/User Data/*/Cache
+      - ~/AppData/Local/Microsoft/Edge/User Data/*/Code Cache
     minSize: 50MB
     cleanup: trash
     en:
-      name: Sandboxed app caches
-      description: Caches of sandboxed apps (such as App Store apps, WeChat and QQ). Apps rebuild them as needed; quit an app before cleaning its cache.
+      name: Browser web caches
+      description: Web and script caches of Chrome and Edge (bookmarks, passwords and cookies are not touched). Close the browser before cleaning.
 
   - id: web-caches
-    name: 应用的网页缓存
+    name: 桌面应用网页缓存
     category: cache
     risk: safe
-    description: VS Code、Slack 等基于网页技术的应用存放的缓存，删除后会自动重建。应用正在运行时最好先退出。
+    description: VS Code、Slack、Discord、飞书等基于 Chromium/Electron 的桌面应用缓存，删除后会自动重建。清理前最好先退出对应应用。
     paths:
-      - ~/Library/Application Support/*/Cache
-      - ~/Library/Application Support/*/Code Cache
-      - ~/Library/Application Support/*/GPUCache
-      - ~/Library/Application Support/*/CachedData
-      - ~/Library/Application Support/*/CachedExtensionVSIXs
-      - ~/Library/Application Support/*/Service Worker/CacheStorage
+      - ~/AppData/Roaming/*/Cache
+      - ~/AppData/Roaming/*/Code Cache
+      - ~/AppData/Roaming/*/GPUCache
+      - ~/AppData/Roaming/*/CachedData
+      - ~/AppData/Roaming/*/CachedExtensionVSIXs
+      - ~/AppData/Roaming/*/Service Worker/CacheStorage
     minSize: 50MB
     cleanup: trash
     en:
-      name: App web caches
-      description: Caches kept by apps built on web technology, such as VS Code and Slack. They're rebuilt automatically; quit an app before cleaning its cache.
+      name: Desktop app web caches
+      description: Caches kept by Electron/Chromium apps such as VS Code, Slack and Discord. They're rebuilt automatically; quit the app before cleaning.
 
-  - id: app-caches
-    name: 应用缓存
-    category: cache
-    risk: safe
-    description: 应用的缓存目录，删除后应用会按需重建。应用正在运行时最好先退出。
-    paths:
-      - ~/Library/Caches/*
-    minSize: 10MB
-    cleanup: trash
-    en:
-      name: App caches
-      description: Apps' cache folders. Apps rebuild them as needed; quit an app before cleaning its cache.
-
-  # ---------- 项目依赖 ----------
-  # 放在 node_modules 等规则前面：闲置的 worktree 整个列出，不再拆成里面的依赖目录
+  # ---------- 项目依赖（跨任意盘符 C:/、D:/ 均生效） ----------
   - id: git-worktrees
     name: 闲置的 git worktree
     category: dev
     risk: caution
-    description: git worktree 是同一个仓库的额外工作目录。Claude Code、Codex、Cursor 等 AI 编程工具常为每个任务开一个，任务结束后连同里面装的依赖一起留在磁盘上。这里列出 14 天没有改动的。
+    description: git worktree 是仓库的额外工作目录。Claude Code、Codex、Cursor 等 AI 编程工具常为每个任务建一个，任务结束后连同依赖一起留在磁盘上。这里列出 14 天未改动的。
     worktrees: true
     minSize: 50MB
     olderThanDays: 14
     cleanup: command
     command: git -C {repo} worktree remove {path}
-    hint: git 会先检查有没有未提交的改动，有就拒绝删除；确认不要这些改动再加 --force。分支和提交不受影响。
+    hint: git 会先检查有没有未提交改动，有则拒绝删除；分支和已提交代码不受影响。
     en:
       name: Unused git worktrees
-      description: Git worktrees are extra working folders of a repository. AI coding tools such as Claude Code, Codex and Cursor often open one per task and leave it behind, dependencies included. These haven't changed in 14 days.
-      hint: Git refuses to remove a worktree with uncommitted changes; add --force only if you don't need them. Branches and commits are kept.
+      description: Git worktrees are extra working folders of a repository. AI coding tools often open one per task and leave it behind with dependencies. These haven't changed in 14 days.
+      hint: Git refuses to remove a worktree with uncommitted changes. Branches and commits are kept.
 
   - id: node-modules
     name: 闲置的 node_modules
     category: dev
     risk: safe
-    description: 30 天没有修改过的项目依赖目录，需要时运行 install 即可恢复。
+    description: 30 天没有修改过的前端或 Node.js 项目依赖目录，需要时重新运行 install 即可恢复。
     paths:
-      - ~/**/node_modules
+      - "**/node_modules"
     exclude:
-      - ~/Library/**
+      - ~/AppData/**
+      - "{root}/Windows/**"
+      - "{root}/Program Files/**"
+      - "{root}/Program Files (x86)/**"
+      - "{root}/ProgramData/**"
+      - "{root}/$Recycle.Bin/**"
+      - "**/.pnpm-store/**"
       - ~/.*/**
     minSize: 10MB
     olderThanDays: 30
@@ -601,11 +609,16 @@ rules:
     name: 闲置的 Rust 编译产物
     category: dev
     risk: safe
-    description: Rust 项目里 30 天没有修改过的 target 目录，需要时 cargo build 会重新生成。
+    description: Rust 项目里 30 天没有修改过的 target 目录（仅匹配旁有 Cargo.toml 的目录），需要时 cargo build 会重新生成。
     paths:
-      - ~/**/target
+      - "**/target"
     exclude:
-      - ~/Library/**
+      - ~/AppData/**
+      - "{root}/Windows/**"
+      - "{root}/Program Files/**"
+      - "{root}/Program Files (x86)/**"
+      - "{root}/ProgramData/**"
+      - "{root}/$Recycle.Bin/**"
       - ~/.*/**
     requires: ../Cargo.toml
     minSize: 50MB
@@ -619,12 +632,17 @@ rules:
     name: 闲置的 Python 虚拟环境
     category: dev
     risk: caution
-    description: 30 天没有修改过的 .venv / venv 虚拟环境。有 requirements.txt 或 pyproject.toml 的项目可以用 uv sync 或 pip install 重建；没记录依赖的先确认。
+    description: 30 天没有修改过的 .venv / venv 虚拟环境。有 requirements.txt 或 pyproject.toml 的项目可用 uv sync 或 pip install 重建。
     paths:
-      - ~/**/.venv
-      - ~/**/venv
+      - "**/.venv"
+      - "**/venv"
     exclude:
-      - ~/Library/**
+      - ~/AppData/**
+      - "{root}/Windows/**"
+      - "{root}/Program Files/**"
+      - "{root}/Program Files (x86)/**"
+      - "{root}/ProgramData/**"
+      - "{root}/$Recycle.Bin/**"
       - ~/.*/**
     requires: pyvenv.cfg
     minSize: 50MB
@@ -632,186 +650,188 @@ rules:
     cleanup: trash
     en:
       name: Unused Python virtual environments
-      description: .venv and venv environments not changed in 30 days. Projects with requirements.txt or pyproject.toml can rebuild them with uv sync or pip install; check the others first.
+      description: .venv and venv environments not changed in 30 days. Projects with requirements.txt or pyproject.toml can rebuild them with uv sync or pip install.
 
   # ---------- 版本管理器 ----------
   - id: nvm-versions
     name: nvm 中的 Node 版本
     category: dev
     risk: caution
-    description: nvm 安装的 Node.js 版本。不再使用的旧版本可以卸载。
+    description: nvm-windows 安装的 Node.js 版本。不再使用的旧版本可以卸载（当前正在使用的版本不会提供卸载命令）。
     paths:
+      - ~/AppData/Roaming/nvm/v*
+      - ~/AppData/Local/nvm/v*
       - ~/.nvm/versions/node/*
     minSize: 10MB
     cleanup: command
     resolve: nvmVersion
     command: nvm uninstall {id}
-    hint: 默认版本（nvm alias default）nvm 不让卸载，所以没有命令。
+    hint: 当前激活的 Node.js 版本不会提供卸载命令。
     en:
       name: Node versions in nvm
-      description: Node.js versions installed by nvm. Uninstall the old ones you no longer use.
-      hint: nvm won't uninstall the default version (nvm alias default), so it has no command.
+      description: Node.js versions installed by nvm. Uninstall old versions you no longer use.
+      hint: The currently active Node.js version has no uninstall command.
 
   # ---------- AI 模型 ----------
   - id: ollama-models
-    name: Ollama 模型
+    name: Ollama 本地大模型
     category: dev
     risk: caution
-    description: 本地大模型文件，重新下载耗时较长。
+    description: Ollama 下载的本地大模型权重文件，重新下载耗时较长。
     paths:
       - ~/.ollama/models
     minSize: 100MB
     cleanup: none
-    hint: 用 ollama list 查看模型，再用 ollama rm <模型名> 删除不用的。
+    hint: 在终端用 ollama list 查看模型，再用 ollama rm <模型名> 删除不用的模型。
     en:
       name: Ollama models
-      description: Local model files. They take a long time to download again.
-      hint: Run ollama list to see your models, then ollama rm <name> for the ones you don't need.
+      description: Local LLM weight files downloaded by Ollama. They take a long time to download again.
+      hint: Run ollama list in a terminal to see your models, then ollama rm <name> for the ones you don't need.
 
   # ---------- 日志 ----------
   - id: user-logs
-    name: 应用日志
+    name: 桌面应用日志
     category: cache
     risk: safe
-    description: 应用写入的日志，排查问题时才需要。
+    description: 桌面应用写入本地的运行日志，仅在排查故障时需要。
     paths:
-      - ~/Library/Logs/*
+      - ~/AppData/Local/*/Logs
+      - ~/AppData/Roaming/*/logs
     minSize: 10MB
     cleanup: trash
     en:
       name: App logs
-      description: Logs written by apps, only needed for troubleshooting.
-
-  - id: system-logs
-    name: 系统日志
-    category: system
-    risk: safe
-    description: 系统和服务写入的日志，归 root 所有，需要管理员权限清理。
-    paths:
-      - /private/var/log
-    minSize: 100MB
-    cleanup: trash
-    en:
-      name: System logs
-      description: Logs written by the system and services. They're owned by root, so cleaning them needs admin rights.
+      description: Diagnostic logs written by desktop apps, only needed for troubleshooting.
 
   - id: big-logs
     name: 超大日志文件
     category: system
     risk: caution
-    description: 1GB 以上的日志文件。数据库、开发服务器或后台任务出错时可能不停地写日志，几个小时就能写满磁盘。
+    description: 1GB 以上的日志文件（.log / .err / .out）。服务报错死循环时可能不停写日志迅速占满磁盘。
     files:
       under:
-        - "~"
-        - /opt/homebrew/var
-        - /usr/local/var
+        - "*"
       ext: [.log, .err, .out]
+    exclude:
+      - "{root}/Windows/**"
+      - "{root}/$Recycle.Bin/**"
     minSize: 1GB
     cleanup: trash
-    hint: 如果还有程序在写这个文件，移到废纸篓也腾不出空间。先在终端用 lsof 加文件路径找到是哪个进程，停掉它再清理。
+    hint: 如果程序仍打开并写入该日志文件，系统会阻止移入回收站并列出占用它的进程，先停止对应程序再清理。
     en:
       name: Huge log files
-      description: Log files over 1 GB. A database, dev server or background job stuck on an error can keep writing logs and fill the disk in hours.
-      hint: If a program is still writing to the file, moving it to the Trash frees nothing. Find the process with lsof and the file path in Terminal, and stop it first.
+      description: Log files over 1 GB. A service or dev server stuck in an error loop can fill the disk in hours.
+      hint: If a program still holds the log file open, diskboard lists the process so you can stop it before moving the file to the Recycle Bin.
 
-  # ---------- 下载与废纸篓 ----------
+  # ---------- 下载与回收站 ----------
   - id: old-installers
-    name: 下载里的旧安装包
+    name: 下载目录里的旧安装包
     category: docs
     risk: safe
-    description: 下载目录里 30 天前的安装包和压缩包，软件装好后通常不再需要。
+    description: 下载目录（Downloads）里 30 天前的软件安装包、镜像和压缩包，软件装好后通常不再需要。
     files:
       under:
         - ~/Downloads
-      ext: [.dmg, .pkg, .zip, .iso, .xip, .tar.gz, .tgz, .rar, .7z]
+      ext: [.exe, .msi, .msix, .appx, .zip, .iso, .7z, .rar, .tar.gz, .tgz]
       olderThanDays: 30
       by: mtime
     minSize: 1MB
     cleanup: trash
     en:
       name: Old installers in Downloads
-      description: Installers and archives in Downloads older than 30 days. Usually not needed once the software is installed.
+      description: Installers, disk images and archives in Downloads older than 30 days, usually not needed once installed.
 
   - id: trash
-    name: 废纸篓
+    name: 回收站
     category: other
     risk: safe
-    description: 已经移到废纸篓的文件，仍然占用磁盘空间。
+    description: 已经移到当前磁盘回收站（$Recycle.Bin）的文件，清空前仍占用该盘空间。
     paths:
-      - ~/.Trash
+      - "{root}/$Recycle.Bin"
     minSize: 10MB
     cleanup: none
-    hint: 在 Finder 里清空废纸篓后空间才会释放（diskboard 不做永久删除）。
+    hint: 在桌面或文件资源管理器中「清空回收站」后空间才会真正释放（diskboard 不做永久删除）。
     en:
-      name: Trash
-      description: Files moved to the Trash still take up disk space.
-      hint: The space is freed when you empty the Trash in Finder (diskboard never deletes permanently).
+      name: Recycle Bin
+      description: Files already moved to this drive's Recycle Bin ($Recycle.Bin) still take up disk space until emptied.
+      hint: Empty the Recycle Bin on the Desktop or in File Explorer to free the space (diskboard never deletes permanently).
 
   # ---------- 大文件 ----------
   - id: big-stale-files
-    name: 长期未访问的大文件
+    name: 长期未改动的大文件
     category: other
     risk: caution
-    description: 1GB 以上且 180 天没有访问过的文件，请逐个确认是否还需要。
+    description: 1GB 以上且 180 天没有修改过的大文件，请逐个确认是否还需要保留。
     files:
       under:
-        - "~"
+        - "*"
       olderThanDays: 180
-      by: atime
+      by: mtime
     exclude:
-      - ~/Library/**
+      - "{root}/Windows/**"
+      - "{root}/Program Files/**"
+      - "{root}/Program Files (x86)/**"
+      - "{root}/ProgramData/**"
+      - "{root}/$Recycle.Bin/**"
+      - ~/AppData/**
     minSize: 1GB
     cleanup: trash
     en:
-      name: Large files not opened in a long time
-      description: Files over 1 GB not opened in 180 days. Check each one before removing it.
+      name: Large files untouched for a long time
+      description: Files over 1 GB not modified in 180 days. Check each one before moving it to the Recycle Bin.
 
   # ---------- 仅用于分类 ----------
   - id: class-apps
     name: 应用程序
     category: apps
     risk: info
-    paths: [/Applications, ~/Applications, ~/Library/Application Support, ~/Library/Containers, ~/Library/Group Containers]
+    paths:
+      - "{root}/Program Files"
+      - "{root}/Program Files (x86)"
+      - ~/AppData/Local/Programs
+      - ~/AppData/Roaming
+      - ~/AppData/Local/Packages
     en: { name: Applications }
 
   - id: class-media
     name: 媒体
     category: media
     risk: info
-    paths: [~/Movies, ~/Music, ~/Pictures]
+    paths: [~/Videos, ~/Movies, ~/Music, ~/Pictures]
     en: { name: Media }
 
   - id: class-docs
     name: 文档
     category: docs
     risk: info
-    paths: [~/Documents, ~/Desktop, ~/Downloads]
+    paths: [~/Documents, ~/Desktop, ~/Downloads, ~/OneDrive]
     en: { name: Documents }
 
   - id: class-sdk
-    name: Xcode 与模拟器
+    name: SDK 与模拟器
     category: sdk
     risk: info
-    paths: [~/Library/Developer, /Library/Developer, /System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime]
-    en: { name: Xcode and simulators }
+    paths:
+      - ~/AppData/Local/Android/Sdk
+      - ~/.android
+      - C:/Program Files/Microsoft Visual Studio
+      - C:/Program Files (x86)/Windows Kits
+    en: { name: SDKs and emulators }
 
   - id: class-dev
     name: 开发环境
     category: dev
     risk: info
-    paths: [/opt/homebrew, /usr/local, ~/.nvm, ~/.android, ~/.gradle, ~/.m2, ~/.npm, ~/.bun, ~/.pnpm-store, ~/.cargo, ~/.rustup, ~/go, ~/.docker]
-    en: { name: Developer environment }
-
-  - id: class-cache
-    name: 缓存
-    category: cache
-    risk: info
-    paths: [~/Library/Caches, ~/.cache, /Library/Caches, /private/var/folders]
-    en: { name: Caches }
+    paths: [~/.cargo, ~/.rustup, ~/go, ~/.gradle, ~/.m2, ~/.nuget, ~/miniconda3, ~/anaconda3, ~/scoop]
+    en: { name: Developer tools }
 
   - id: class-system
     name: 系统
     category: system
     risk: info
-    paths: [/System, /usr, /private, /Library, /.Spotlight-V100, /.fseventsd, /.DocumentRevisions-V100]
+    paths:
+      - "{root}/Windows"
+      - "{root}/ProgramData"
+      - "{root}/Recovery"
+      - "{root}/System Volume Information"
     en: { name: System }

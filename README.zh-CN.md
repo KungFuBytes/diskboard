@@ -1,56 +1,46 @@
 <p align="center"><img src="assets/icon.svg" width="128" alt="diskboard logo" /></p>
 
-# diskboard
+# diskboard（Windows 桌面版）
 
-macOS 本地磁盘看板：看清空间都去了哪里，再安全地清掉不需要的东西。
+Windows 10 / 11 独立桌面磁盘空间看板（基于 Electron）：看清 `C:`、`D:` 等各个磁盘的空间去向，安全清理不需要的缓存与残留。
 
-[English](README.md)
+[English README](README.md)
 
-![逐层查看占用、勾选清理、对比两次扫描](docs/zh/demo.gif)
+## 功能特点
 
-## 功能
+- **独立原生桌面窗口**：基于 Electron 桌面客户端，独立任务栏图标、无浏览器地址栏/菜单栏，重复双击自动唤醒已有窗口，关闭窗口即自动退出服务。
+- **多盘符真实空间统计**：侧栏一键切换 `C:`、`D:` 等各个磁盘卷；按 NTFS 真实簇分配大小统计（自动对硬链接去重、跳过符号链接与 NTFS 目录联接防死循环，准确识别稀疏文件与 OneDrive 云端占位文件）。
+- **专为 Windows 定制的清理建议**：内置规则覆盖 `%TEMP%` 与 `C:\Windows\Temp`、Windows Update 下载缓存、崩溃转储（CrashDumps / WER）、DirectX / NVIDIA / AMD 着色器缓存、Docker WSL2 虚拟磁盘、各类包管理器缓存（`npm`、`pnpm`、`bun`、`yarn`、`pip`、`uv`、`NuGet`、`Cargo`、`Gradle`、`Maven`、`Go`、`Conda`、`Scoop`）、Playwright 浏览器内核、任意盘符上闲置的 `node_modules` / Rust `target` / Python `.venv`、AI 编程工具留下的 `git worktree`、微信 / QQ / 企业微信存储目录、超大日志文件以及下载目录里的旧安装包（`.exe` / `.msi` / `.iso` 等）。
+- **跨时间历史对比**：每个磁盘的每次扫描都独立保存在本地 SQLite 快照中，随时对比两次扫描之间哪些目录在悄悄变大。
+- **中英文双语界面**：默认跟随系统语言，侧栏底部随时一键切换。
 
-- **看清空间去哪了**：扫描整个数据卷，按实际占用计算，和 `du` 一致；可以一层层往下看。
-- **给出清理建议**：内置规则能找出 Xcode 数据、模拟器、Docker 镜像、各种包缓存、很久没动的 `node_modules` 和虚拟环境、AI 编程工具留下的 git worktree、超大日志、聊天软件文件、iPhone 备份、旧安装包等，每条都标了风险。
-- **对比历史**：每次扫描都会保存，任选两次就能看出哪些目录变大了。
-- **中英文界面**：跟随浏览器语言，也可以在侧栏底部切换。
+## 安全机制
 
-| 磁盘 | 清理 | 历史 |
-|---|---|---|
-| ![磁盘页](docs/zh/disk.png) | ![清理页](docs/zh/clean.png) | ![历史页](docs/zh/history.png) |
+- **绝不永久删除**：所有清理项目统一调用 Electron 原生 Win32 `shell.trashItem` 移入 **Windows 回收站**，清空回收站前随时可「还原」；移动前通过 Windows Restart Manager（`rstrtmgr.dll`）检测文件占用进程，并支持一键「在资源管理器中显示」。
+- **关键目录硬性保护**：磁盘根目录、`C:\Windows`、`C:\Program Files`、`C:\ProgramData`、`AppData` 以及桌面/文档/下载等系统标准目录本身禁止整体移走。
+- **纯本地运行**：扫描与 SQLite 存储直接在桌面客户端主进程内完成，不联网、不收集任何数据。
 
-## 安全
+## 运行与打包
 
-- **不做永久删除**：只移到废纸篓，可以放回原处；Docker 这类工具用它们的官方清理命令，确认后由 diskboard 运行，运行完重新量一遍，告诉你实际腾出了多少。
-- **关键目录碰不了**：系统目录、主目录下的标准文件夹、不属于你的文件都不能移走。
-- **只在本机运行**：只监听 `127.0.0.1`，不联网，不收集任何数据。
+### 方式一：直接运行已打包的 Windows 桌面客户端
 
-## 安装
+- **免安装绿色版**：双击运行 `dist\win-unpacked\Diskboard.exe`（如需扫描受保护系统目录，可右键选择 **「以管理员身份运行」**）。
+- **标准安装包**：运行 `dist\Diskboard-Setup-1.4.0.exe` 安装到系统并自动生成桌面与开始菜单快捷方式。
 
-需要 macOS 13 或更高版本，Apple 芯片和 Intel 都可以。
+### 方式二：从源码运行与打包
 
-1. 从 [Releases](https://github.com/deronendless/diskboard/releases) 下载 zip：Apple 芯片选 `arm64`，Intel 选 `x64`。
-2. 解压，把 `Diskboard.app` 拖进「应用程序」。
-3. App 没有经过公证，第一次打开会被拦下：到「系统设置 → 隐私与安全性」里点「仍要打开」，或者执行 `xattr -dr com.apple.quarantine /Applications/Diskboard.app`。
-4. 在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」里加入这个 App，才能统计受保护的目录。
-
-看板在浏览器里打开，退出按钮在侧栏底部。
-
-**从源码运行**（需要 [Bun](https://bun.sh) 1.3 以上）：
-
-```bash
-git clone https://github.com/deronendless/diskboard.git && cd diskboard
-bun install
-bun run start   # 或 bun run demo：虚构数据，不扫描
+```powershell
+cd diskboard
+pnpm install          # 安装依赖
+pnpm run start        # 直接打开 Electron 独立桌面客户端窗口
+pnpm run demo         # 打开演示模式桌面窗口（虚构 C: / D: 数据，不扫描真实磁盘）
+pnpm run test         # 运行全部单元测试
+pnpm run build        # 打包生成 dist\win-unpacked\Diskboard.exe 与 Diskboard-Setup-1.4.0.exe 安装包
 ```
 
 ## 自定义规则
 
-在 `~/Library/Application Support/diskboard/rules.yaml` 里可以新增、覆盖或关闭规则。字段说明见 [`default-rules.yaml`](src/server/default-rules.yaml) 开头，示例见 [CONTRIBUTING.md](CONTRIBUTING.md#custom-rules--自定义规则)。
-
-## 参与贡献
-
-欢迎报告问题和补充清理规则，见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+在 `%LOCALAPPDATA%\diskboard\rules.yaml`（默认 `C:\Users\<用户名>\AppData\Local\diskboard\rules.yaml`）中可新增、覆盖或关闭内置规则，字段格式详见 [`default-rules.yaml`](src/server/default-rules.yaml) 顶部注释。
 
 ## 许可证
 

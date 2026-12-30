@@ -1,34 +1,37 @@
 {
   "name": "diskboard",
+  "productName": "Diskboard",
   "version": "1.4.0",
-  "description": "A local disk-usage dashboard for macOS: see where your space went and safely clean what you don't need.",
+  "description": "A local disk-usage desktop app for Windows: see where your space went and safely clean what you don't need.",
   "license": "MIT",
   "author": "deronendless",
+  "main": "build/electron/main.cjs",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/deronendless/diskboard.git"
+    "url": "git+https://github.com/KungFuBytes/diskboard.git"
   },
-  "homepage": "https://github.com/deronendless/diskboard",
+  "homepage": "https://github.com/KungFuBytes/diskboard",
   "bugs": {
-    "url": "https://github.com/deronendless/diskboard/issues"
+    "url": "https://github.com/KungFuBytes/diskboard/issues"
   },
   "keywords": [
-    "macos",
+    "windows",
+    "electron",
     "disk-usage",
     "disk-cleaner",
-    "dashboard",
-    "bun",
-    "react"
+    "dashboard"
   ],
   "os": [
-    "darwin"
+    "win32"
   ],
-  "type": "module",
   "private": true,
   "devDependencies": {
     "@types/bun": "latest",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "bun": "latest",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "typescript": "^5"
   },
   "dependencies": {
@@ -37,15 +40,48 @@
     "yaml": "^2.9.1"
   },
   "scripts": {
-    "start": "bun src/server/index.ts",
+    "start": "bun scripts/build-electron.ts --run",
+    "demo": "bun scripts/build-electron.ts --run --demo",
+    "web": "bun src/server/index.ts",
     "dev": "bun --hot src/server/index.ts --dev",
-    "demo": "DISKBOARD_DEMO=1 bun src/server/index.ts",
     "test": "bun test",
     "test:ui": "bun scripts/ui-test.ts",
     "typecheck": "tsc --noEmit",
-    "build": "bun scripts/build.ts",
+    "build": "bun scripts/build-electron.ts --package",
+    "build:cli": "bun scripts/build.ts",
     "icon": "bun scripts/icon.ts",
     "screenshots": "bun scripts/screenshots.ts",
     "demo-gif": "bun scripts/demo-gif.ts"
+  },
+  "build": {
+    "appId": "io.github.kungfubytes.diskboard",
+    "productName": "Diskboard",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "build/electron/**/*",
+      "package.json"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "icon": "assets/AppIcon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Diskboard",
+      "artifactName": "Diskboard-Setup-${version}.exe"
+    }
   }
 }

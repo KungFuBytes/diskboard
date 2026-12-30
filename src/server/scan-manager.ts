@@ -1,4 +1,4 @@
-/** 管理后台扫描：同一时间只跑一个，扫完才切换为最新快照 */
+/** 管理后台扫描：同一时间只跑一个，扫完才切换为最新快照，支持切换当前目标盘符 */
 import { newProgress, scan, type ScanProgress } from "./scanner";
 import type { Store } from "./store";
 import { defaultScanRoot, volumeInfo } from "./volume";
@@ -7,6 +7,7 @@ export interface RunningScan {
   snapshotId: number;
   progress: ScanProgress;
   scanRoot: string;
+  displayRoot: string;
 }
 
 export class ScanManager {
@@ -23,6 +24,16 @@ export class ScanManager {
     return this.current?.info ?? null;
   }
 
+  get currentRoot(): { scanRoot: string; displayRoot: string } {
+    return this.root;
+  }
+
+  setRoot(next: { scanRoot: string; displayRoot: string }): boolean {
+    if (this.current) return false;
+    this.root = next;
+    return true;
+  }
+
   start(): RunningScan {
     if (this.current) throw new Error("已有扫描在进行");
     const { scanRoot, displayRoot } = this.root;
@@ -36,7 +47,7 @@ export class ScanManager {
       localSnapshots: vol.localSnapshots,
     });
     const abort = new AbortController();
-    const info: RunningScan = { snapshotId, progress: newProgress(), scanRoot };
+    const info: RunningScan = { snapshotId, progress: newProgress(), scanRoot, displayRoot };
     this.current = { info, abort };
     void this.run(info, abort.signal);
     return info;

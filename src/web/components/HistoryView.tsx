@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { joinPath, pathKey } from "../../paths";
 import { api, type AppState, type DiffRow, type DiffView, type SnapshotMeta } from "../api";
 import { bytes, count, dateTime, duration, signedBytes } from "../format";
 import { t } from "../i18n";
@@ -17,7 +18,6 @@ export function HistoryView({ state, onChanged, onBrowse }: Props) {
   const [fromId, setFromId] = useState<number | null>(null);
   const [toId, setToId] = useState<number | null>(null);
 
-  // 默认对比最近两次；选中的快照被删掉后回到默认
   const ids = done.map((s) => s.id).join(",");
   useEffect(() => {
     const has = (id: number | null) => id != null && done.some((s) => s.id === id);
@@ -137,10 +137,15 @@ function SnapshotList({ state, onChanged }: { state: AppState; onChanged: () => 
 }
 
 function Compare({ from, to, onBrowse }: { from: SnapshotMeta; to: SnapshotMeta; onBrowse: (p: string) => void }) {
+  const rootPath = to.displayRoot || "/";
   const [threshold, setThreshold] = useState(100e6);
   const [hot, setHot] = useState<DiffRow[] | null>(null);
-  const [path, setPath] = useState("/");
+  const [path, setPath] = useState(rootPath);
   const [view, setView] = useState<DiffView | null>(null);
+
+  useEffect(() => {
+    setPath(rootPath);
+  }, [rootPath]);
 
   useEffect(() => {
     let stale = false;
@@ -156,11 +161,11 @@ function Compare({ from, to, onBrowse }: { from: SnapshotMeta; to: SnapshotMeta;
     api
       .diff(from.id, to.id, path)
       .then((v) => !stale && setView(v))
-      .catch(() => !stale && setPath("/"));
+      .catch(() => !stale && setPath(rootPath));
     return () => {
       stale = true;
     };
-  }, [from.id, to.id, path]);
+  }, [from.id, to.id, path, rootPath]);
 
   const grew = hot?.filter((r) => r.delta > 0) ?? [];
   const shrank = hot?.filter((r) => r.delta < 0) ?? [];
@@ -178,9 +183,9 @@ function Compare({ from, to, onBrowse }: { from: SnapshotMeta; to: SnapshotMeta;
       </dl>
 
       <section className="set">
-      <div className="set-h" title={t.history.hotspotsHint}>
-        <h2>{t.history.hotspots}</h2>
-      </div>
+        <div className="set-h" title={t.history.hotspotsHint}>
+          <h2>{t.history.hotspots}</h2>
+        </div>
         <div className="filters">
           <span className="note">{t.history.threshold}</span>
           {THRESHOLDS.map((v) => (
@@ -190,14 +195,14 @@ function Compare({ from, to, onBrowse }: { from: SnapshotMeta; to: SnapshotMeta;
           ))}
         </div>
 
-      {!hot ? (
-        <p className="note">…</p>
-      ) : (
-        <div className="hot-grid">
-          <HotList dir="up" title={t.history.grew} rows={grew} onDrill={drill} onBrowse={onBrowse} />
-          <HotList dir="down" title={t.history.shrank} rows={shrank} onDrill={drill} onBrowse={onBrowse} />
-        </div>
-      )}
+        {!hot ? (
+          <p className="note">…</p>
+        ) : (
+          <div className="hot-grid">
+            <HotList dir="up" title={t.history.grew} rows={grew} onDrill={drill} onBrowse={onBrowse} />
+            <HotList dir="down" title={t.history.shrank} rows={shrank} onDrill={drill} onBrowse={onBrowse} />
+          </div>
+        )}
       </section>
 
       <section id="drill" className="set">
@@ -211,7 +216,6 @@ function Compare({ from, to, onBrowse }: { from: SnapshotMeta; to: SnapshotMeta;
 }
 
 function DeltaTile({ label, delta, invert = false }: { label: string; delta: number; invert?: boolean }) {
-  // 变大（或可用空间变小）用增长色；箭头和正负号保证不只靠颜色
   const bad = invert ? delta < 0 : delta > 0;
   return (
     <div>
@@ -282,8 +286,18 @@ function HotList({
 }
 
 function DiffTable({ view, onOpen }: { view: DiffView; onOpen: (p: string) => void }) {
-  const parts = view.node.path.split("/").filter(Boolean);
-  const crumbs = [{ label: "/", path: "/" }, ...parts.map((name, i) => ({ label: name, path: "/" + parts.slice(0, i + 1).join("/") }))];
+  const root = view.to.displayRoot || "/";
+  const rootBase = root === "/" ? "" : root.replace(/\/$/, "");
+  const cur = view.node.path;
+  let rel = cur;
+  if (rootBase && pathKey(cur).startsWith(pathKey(rootBase))) rel = cur.slice(rootBase.length);
+  const parts = rel.split("/").filter(Boolean);
+  const crumbs: Array<{ label: string; path: string }> = [{ label: root, path: root }];
+  let acc = root;
+  for (const name of parts) {
+    acc = joinPath(acc, name);
+    crumbs.push({ label: name, path: acc });
+  }
   const max = useMemo(() => Math.max(1, ...view.children.map((c) => Math.abs(c.delta))), [view]);
   return (
     <>

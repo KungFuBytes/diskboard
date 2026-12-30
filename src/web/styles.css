@@ -41,9 +41,9 @@
   --up: light-dark(#e8553b, #ff8a70);
   --down: var(--s0);
   --error-bg: light-dark(#fdeeee, #3a1717);
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
-  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo, monospace;
   --pad: clamp(20px, 3vw, 40px);
   --wide: 1240px;
   /* 面板内左右留白：窄屏用 --pad，宽屏把内容收在 --wide 里 */
@@ -392,6 +392,36 @@ input[type="checkbox"]:disabled {
 .nav {
   display: grid;
   gap: 2px;
+}
+.drives {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 4px 12px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--glass);
+}
+.drives button {
+  flex: 1 1 auto;
+  min-width: 44px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+}
+.drives button:hover:not(:disabled):not(.on) {
+  background: var(--glass);
+  color: var(--ink);
+}
+.drives button.on {
+  background: var(--glass-on);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(40, 20, 90, 0.1);
 }
 .nav button,
 .pins button {

@@ -2,10 +2,11 @@
  * 存储：meta.db 记录快照列表；每次扫描写一个独立的 snapshots/<id>.db。
  * 每个快照独立成文件，删除旧快照只需删文件，以后对比两次快照可以 ATTACH。
  */
-import { Database } from "bun:sqlite";
 import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { isWinPath, joinPath, pathKey, toDisplayPath } from "../paths";
 import type { DirRecord, FileRecord, ScanSink } from "./scanner";
+import { openSqlite, type SqlDb, type SqlStmt } from "./sqlite";
 
 export const KEEP_SNAPSHOTS = 10;
 
@@ -211,14 +212,15 @@ const fileRow = (r: any): FileRow => ({
   atime: r.atime,
 });
 
-/** 把扫描用的真实路径映射成展示路径，例如 /System/Volumes/Data/Users → /Users */
+/** 把扫描用的真实路径映射成展示路径，例如 C:/ + [Users, me] → C:/Users/me */
 export function joinDisplay(displayRoot: string, names: string[]): string {
+  if (names.length === 0) return displayRoot;
   const base = displayRoot === "/" ? "" : displayRoot.replace(/\/$/, "");
-  return names.length === 0 ? displayRoot : `${base}/${names.join("/")}`;
+  return `${base}/${names.join("/")}`;
 }
 
 export class Store {
-  readonly meta: Database;
+  readonly meta: SqlDb;
   private readonly snapshotDir: string;
   private readers = new Map<number, SnapshotReader>();
 
@@ -226,7 +228,7 @@ export class Store {
     mkdirSync(dataDir, { recursive: true });
     this.snapshotDir = join(dataDir, "snapshots");
     mkdirSync(this.snapshotDir, { recursive: true });
-    this.meta = new Database(join(dataDir, "meta.db"));
+    this.meta = openSqlite(join(dataDir, "meta.db"));
     this.meta.exec("PRAGMA journal_mode = WAL;");
     this.meta.exec(META_SCHEMA);
     // 上次进程异常退出时留下的 running 记录
@@ -259,7 +261,10 @@ export class Store {
     else this.prune();
   }
 
-  listSnapshots(): SnapshotMeta[] {
+  listSnapshots(displayRoot?: string): SnapshotMeta[] {
+    if (displayRoot) {
+      return (this.meta.query("SELECT * FROM snapshots WHERE display_root = ? ORDER BY id DESC").all(displayRoot) as any[]).map(metaRow);
+    }
     return (this.meta.query("SELECT * FROM snapshots ORDER BY id DESC").all() as any[]).map(metaRow);
   }
 
@@ -268,8 +273,10 @@ export class Store {
     return r ? metaRow(r) : null;
   }
 
-  latestDone(): SnapshotMeta | null {
-    const r = this.meta.query("SELECT * FROM snapshots WHERE status = 'done' ORDER BY id DESC LIMIT 1").get();
+  latestDone(displayRoot?: string): SnapshotMeta | null {
+    const r = displayRoot
+      ? this.meta.query("SELECT * FROM snapshots WHERE status = 'done' AND display_root = ? ORDER BY id DESC LIMIT 1").get(displayRoot)
+      : this.meta.query("SELECT * FROM snapshots WHERE status = 'done' ORDER BY id DESC LIMIT 1").get();
     return r ? metaRow(r) : null;
   }
 
@@ -277,17 +284,35 @@ export class Store {
     this.meta.query("UPDATE snapshots SET pinned = ? WHERE id = ?").run(pinned ? 1 : 0, id);
   }
 
+  /** 将批量写入包裹在单个 SQLite 事务里，避免逐条自动刷盘 */
+  transaction<T>(fn: () => T): T {
+    this.meta.exec("BEGIN");
+    try {
+      const res = fn();
+      this.meta.exec("COMMIT");
+      return res;
+    } catch (e) {
+      try {
+        this.meta.exec("ROLLBACK");
+      } catch {}
+      throw e;
+    }
+  }
+
   deleteSnapshot(id: number) {
     this.removeSnapshotFile(id);
     this.meta.query("DELETE FROM snapshots WHERE id = ?").run(id);
   }
 
-  /** 保留最近 KEEP_SNAPSHOTS 次未钉住的完成快照 */
+  /** 每个盘符分别保留最近 KEEP_SNAPSHOTS 次未钉住的完成快照 */
   prune() {
-    const old = this.meta
-      .query("SELECT id FROM snapshots WHERE status = 'done' AND pinned = 0 ORDER BY id DESC LIMIT -1 OFFSET ?")
-      .all(KEEP_SNAPSHOTS) as any[];
-    old.forEach((r) => this.deleteSnapshot(r.id));
+    const roots = this.meta.query("SELECT DISTINCT display_root FROM snapshots WHERE status = 'done'").all() as Array<{ display_root: string }>;
+    for (const { display_root } of roots) {
+      const old = this.meta
+        .query("SELECT id FROM snapshots WHERE status = 'done' AND pinned = 0 AND display_root = ? ORDER BY id DESC LIMIT -1 OFFSET ?")
+        .all(display_root, KEEP_SNAPSHOTS) as any[];
+      old.forEach((r) => this.deleteSnapshot(r.id));
+    }
     this.meta.query("DELETE FROM snapshots WHERE status IN ('cancelled', 'failed')").run();
   }
 
@@ -343,7 +368,6 @@ export class Store {
 
   totalFreed(): number {
     const cleaned = (this.meta.query("SELECT COALESCE(SUM(freed), 0) AS n FROM marks WHERE status = 'cleaned'").get() as any).n;
-    // 命令只清掉一部分、或者不对应某个目录（Time Machine 快照）时，腾出的空间记在操作记录里
     const partial = (this.meta.query("SELECT COALESCE(SUM(size), 0) AS n FROM actions WHERE action = 'command-freed' AND ok = 1").get() as any).n;
     return cleaned + partial;
   }
@@ -393,25 +417,31 @@ export class Store {
     return r;
   }
 
+  close() {
+    for (const r of this.readers.values()) r.close();
+    this.readers.clear();
+    this.meta.close();
+  }
+
   private removeSnapshotFile(id: number) {
     this.readers.get(id)?.close();
     this.readers.delete(id);
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
       const p = this.snapshotPath(id) + suffix;
-      if (existsSync(p)) rmSync(p);
+      if (existsSync(p)) rmSync(p, { force: true });
     }
   }
 }
 
 export class SnapshotWriter implements ScanSink {
-  private db: Database;
-  private insertDir;
-  private insertFile;
+  private db: SqlDb;
+  private insertDir: SqlStmt;
+  private insertFile: SqlStmt;
   private pending = 0;
 
   constructor(path: string) {
     if (existsSync(path)) rmSync(path);
-    this.db = new Database(path);
+    this.db = openSqlite(path);
     this.db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;");
     this.db.exec(SNAPSHOT_SCHEMA);
     this.insertDir = this.db.prepare(
@@ -442,6 +472,8 @@ export class SnapshotWriter implements ScanSink {
 
   /** 完成写入并建索引 */
   finish() {
+    this.insertDir.finalize();
+    this.insertFile.finalize();
     this.db.exec("COMMIT");
     this.db.exec(SNAPSHOT_INDEXES);
     this.db.exec("ANALYZE");
@@ -449,6 +481,8 @@ export class SnapshotWriter implements ScanSink {
   }
 
   abort() {
+    this.insertDir.finalize();
+    this.insertFile.finalize();
     try {
       this.db.exec("ROLLBACK");
     } catch {}
@@ -457,10 +491,10 @@ export class SnapshotWriter implements ScanSink {
 }
 
 export class SnapshotReader {
-  private db: Database;
+  private db: SqlDb;
 
   constructor(path: string, readonly meta: SnapshotMeta) {
-    this.db = new Database(path, { readonly: true });
+    this.db = openSqlite(path, { readonly: true });
   }
 
   close() {
@@ -485,16 +519,24 @@ export class SnapshotReader {
   topFiles(limit = 100): Array<FileRow & { path: string }> {
     return (this.db.query("SELECT * FROM files ORDER BY size DESC LIMIT ?").all(limit) as any[]).map((r) => {
       const f = fileRow(r);
-      return { ...f, path: `${this.path(f.dirId)}/${f.name}`.replace(/^\/\//, "/") };
+      return { ...f, path: joinPath(this.path(f.dirId), f.name) };
     });
   }
 
   child(parentId: number, name: string): DirRow | null {
     const r = this.db.query("SELECT * FROM dirs WHERE parent_id = ? AND name = ?").get(parentId, name);
-    return r ? dirRow(r) : null;
+    if (r) return dirRow(r);
+    if (isWinPath(this.meta.displayRoot)) {
+      const ci = this.db.query("SELECT * FROM dirs WHERE parent_id = ? AND LOWER(name) = LOWER(?) LIMIT 1").get(parentId, name);
+      if (ci) return dirRow(ci);
+    }
+    return null;
   }
 
   dirsNamed(name: string): DirRow[] {
+    if (isWinPath(this.meta.displayRoot)) {
+      return (this.db.query("SELECT * FROM dirs WHERE LOWER(name) = LOWER(?)").all(name) as any[]).map(dirRow);
+    }
     return (this.db.query("SELECT * FROM dirs WHERE name = ?").all(name) as any[]).map(dirRow);
   }
 
@@ -530,20 +572,23 @@ export class SnapshotReader {
   findByPath(displayPath: string): DirRow | null {
     const rootId = this.meta.rootId;
     if (rootId == null) return null;
+    if (displayPath === "/") return this.dir(rootId); // 前端用 / 表示当前快照的扫描根
+    const norm = toDisplayPath(displayPath);
+    if (pathKey(norm) === pathKey(this.meta.displayRoot)) return this.dir(rootId);
+
     const root = this.meta.displayRoot.replace(/\/$/, "");
-    if (displayPath === "/") return this.dir(rootId); // 前端用 / 表示扫描根
-    let rel = displayPath;
+    let rel = norm;
     if (root && root !== "/") {
-      if (displayPath !== root && !displayPath.startsWith(root + "/")) return null;
-      rel = displayPath.slice(root.length);
+      const rKey = (isWinPath(root) ? root.toLowerCase() : root);
+      const nKey = pathKey(norm);
+      if (nKey !== rKey && !nKey.startsWith(rKey + "/")) return null;
+      rel = norm.slice(root.length);
     }
     const names = rel.split("/").filter(Boolean);
     let cur = this.dir(rootId);
-    const q = this.db.query("SELECT * FROM dirs WHERE parent_id = ? AND name = ?");
     for (const name of names) {
       if (!cur) return null;
-      const r = q.get(cur.id, name);
-      cur = r ? dirRow(r) : null;
+      cur = this.child(cur.id, name);
     }
     return cur;
   }

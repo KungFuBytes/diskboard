@@ -1,6 +1,6 @@
 /**
- * 无头 Chrome 加 DevTools 协议的最小封装，给截图、图标和界面测试脚本用。
- * 需要本机装有 Google Chrome；其他位置用 CHROME 环境变量指定。
+ * 无头 Chromium（Chrome / Edge）加 DevTools 协议的最小封装，给截图、图标和界面测试脚本用。
+ * Windows 下自动查找 Google Chrome 或系统内置的 Microsoft Edge；也可用 CHROME 环境变量指定。
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,14 +10,39 @@ export type Send = (method: string, params?: object) => Promise<any>;
 /** 监听 DevTools 事件，例如 Runtime.exceptionThrown */
 export type On = (method: string, cb: (params: any) => void) => void;
 
+function findChromium(): string {
+  const candidates = [
+    process.env.CHROME,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Google\\Chrome\\Application\\chrome.exe") : "",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].filter(Boolean) as string[];
+  const hit = candidates.find((p) => existsSync(p));
+  if (!hit) throw new Error(`找不到 Chrome 或 Edge，请用 CHROME 环境变量指定可执行文件路径`);
+  return hit;
+}
+
 export async function withChrome<T>(fn: (send: Send, on: On) => Promise<T>): Promise<T> {
-  const bin = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  if (!existsSync(bin)) throw new Error(`找不到 Chrome：${bin}，可以用 CHROME 环境变量指定`);
+  const bin = findChromium();
   const work = mkdtempSync(join(tmpdir(), "diskboard-chrome-"));
   const port = 9300 + (process.pid % 500);
-  const chrome = Bun.spawn([bin, "--headless=new", "--hide-scrollbars", `--remote-debugging-port=${port}`, `--user-data-dir=${work}`, "about:blank"], {
-    stderr: "ignore",
-  });
+  const chrome = Bun.spawn(
+    [
+      bin,
+      "--headless=new",
+      "--disable-gpu",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--hide-scrollbars",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${work}`,
+      "about:blank",
+    ],
+    { stderr: "ignore", stdout: "ignore" },
+  );
   let ws: WebSocket | undefined;
   try {
     let page: any;
@@ -28,7 +53,7 @@ export async function withChrome<T>(fn: (send: Send, on: On) => Promise<T>): Pro
         .then((ts: any[]) => ts.find((t) => t.type === "page"))
         .catch(() => undefined);
     }
-    if (!page) throw new Error("Chrome 没有启动");
+    if (!page) throw new Error("Chromium 没有启动");
     const socket = new WebSocket(page.webSocketDebuggerUrl);
     ws = socket;
     await new Promise((r) => (socket.onopen = r));
@@ -55,6 +80,13 @@ export async function withChrome<T>(fn: (send: Send, on: On) => Promise<T>): Pro
     ws?.close();
     chrome.kill();
     await chrome.exited;
-    rmSync(work, { recursive: true, force: true });
+    for (let i = 0; i < 5; i++) {
+      try {
+        rmSync(work, { recursive: true, force: true });
+        break;
+      } catch {
+        await Bun.sleep(150);
+      }
+    }
   }
 }

@@ -1,11 +1,11 @@
 /**
  * 单实例和运行环境：
- * - 数据目录里的 server.json 记录正在运行的实例（pid、端口、token，权限 0600）
+ * - 数据目录里的 server.json 记录正在运行的实例（pid、端口、token）
  * - 再次启动时如果发现实例还活着，就直接打开它的网址然后退出
- * - 从 .app 里启动时没有终端，输出写进数据目录的 diskboard.log
+ * - 从独立打包后的 exe（无控制台）启动时，输出写进数据目录的 diskboard.log
  */
 import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { format } from "node:util";
 
 export interface InstanceInfo {
@@ -55,8 +55,15 @@ export function clearInstance(dataDir: string) {
   } catch {}
 }
 
-/** 是否从 .app 包里启动 */
-export const inAppBundle = () => process.execPath.includes(".app/Contents/MacOS/");
+/** 是否作为独立打包程序启动（Windows 单文件 exe 或 macOS .app 包） */
+export function inAppBundle(): boolean {
+  if (process.execPath.includes(".app/Contents/MacOS/")) return true;
+  if (process.platform === "win32") {
+    const exe = basename(process.execPath).toLowerCase();
+    return exe !== "bun.exe" && exe !== "node.exe" && !exe.includes("-cli");
+  }
+  return false;
+}
 
 /** 把 console 输出追加到日志文件；超过 5MB 时清空重写 */
 export function logToFile(path: string) {

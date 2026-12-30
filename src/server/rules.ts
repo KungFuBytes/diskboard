@@ -6,8 +6,9 @@
  */
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import YAML from "yaml";
+import { isAbsDisplayPath, isRootPath, isWinPath, joinPath, parentOf, pathKey, toDisplayPath, toWinPath } from "../paths";
 import defaultRulesText from "./default-rules.yaml" with { type: "text" };
 import type { DirRow, FileRow } from "./store";
 
@@ -28,7 +29,7 @@ export interface Rule {
   olderThanDays?: number;
   /** olderThanDays 按这个文件（相对匹配到的目录，例如 device.plist）的修改时间算，而不是整个目录里最新的修改时间 */
   ageFrom?: string;
-  /** 显示名：从匹配目录里的 XML plist 读一个字符串键，例如模拟器的 device.plist 里的 name */
+  /** 显示名：从匹配目录里的 XML plist 读一个字符串键 */
   label?: { file: string; key: string };
   /** 这些路径（相对匹配到的目录，例如 ../Cargo.toml、pyvenv.cfg）都存在才算匹配 */
   requires?: string[];
@@ -38,7 +39,7 @@ export interface Rule {
   command?: string;
   /** 命令能腾出多少：all 是整项都会删掉，some 是只删一部分（例如 prune 只删没人用的），要运行后才知道 */
   frees?: "all" | "some";
-  /** 每一项的命令要用的 ID 和显示名从这里查，命令里用 {id}，例如模拟器运行时、pnpm 的版本 */
+  /** 每一项的命令要用的 ID 和显示名从这里查，命令里用 {id}，例如 pnpm 的版本、nvm 版本 */
   resolve?: string;
   hint?: string;
   /** 英文界面用的名称、说明和补充说明；没写的字段沿用上面的 */
@@ -53,11 +54,11 @@ export interface RuleMatch {
   size: number;
   mtime: number;
   files: number;
-  /** 当前用户拥有，可以移到废纸篓 */
+  /** 当前用户拥有，可以移到回收站 */
   owned: boolean;
   /** 展开占位符后的命令 */
   command?: string;
-  /** 比目录名更好认的名字，例如模拟器的设备名 */
+  /** 比目录名更好认的名字 */
   label?: string;
 }
 
@@ -118,13 +119,15 @@ export function plistString(xml: string | null, key: string): string | undefined
   const k = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const m = xml.match(new RegExp(`<key>${k}</key>\\s*<string>([^<]*)</string>`));
   if (!m) return undefined;
-  return m[1]!
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&")
-    .trim() || undefined;
+  return (
+    m[1]!
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&apos;", "'")
+      .replaceAll("&amp;", "&")
+      .trim() || undefined
+  );
 }
 
 function normalizeRule(raw: any): Rule {
@@ -204,19 +207,43 @@ export function loadRules(dataDir: string): { rules: Rule[]; version: string; er
 // ---------- 路径模式 ----------
 
 export function expandHome(pattern: string, home: string): string {
-  if (pattern === "~") return home;
-  if (pattern.startsWith("~/")) return home + pattern.slice(1);
-  return pattern;
+  const h = toDisplayPath(home);
+  const p = pattern.replaceAll("\\", "/");
+  if (p === "~") return h;
+  if (p.startsWith("~/")) return h + p.slice(1);
+  if (isWinPath(h)) {
+    const sysDrive = h.slice(0, 2); // e.g. "C:"
+    return p
+      .replace(/^%USERPROFILE%/i, h)
+      .replace(/^%LOCALAPPDATA%/i, `${h}/AppData/Local`)
+      .replace(/^%APPDATA%/i, `${h}/AppData/Roaming`)
+      .replace(/^%PROGRAMDATA%/i, `${sysDrive}/ProgramData`)
+      .replace(/^%SYSTEMDRIVE%/i, sysDrive);
+  }
+  return p;
 }
 
-/** 单引号转义，生成可以直接粘贴到 shell 的路径 */
-export const shellQuote = (p: string) => `'${p.replaceAll("'", "'\\''")}'`;
+/** 把相对当前扫描卷的模式（如 `** /node_modules`、`{root}/$Recycle.Bin`）展开成当前快照根下的完整展示模式 */
+function expandForSnapshot(pattern: string, home: string, displayRoot: string): string {
+  const p = expandHome(pattern, home);
+  const rootBase = displayRoot === "/" ? "" : displayRoot.replace(/\/$/, "");
+  if (p === "{root}") return displayRoot;
+  if (p.startsWith("{root}/")) return `${rootBase}${p.slice("{root}".length)}`;
+  if (!isAbsDisplayPath(p)) return `${rootBase}/${p}`;
+  return p;
+}
+
+/** 单引号转义：Windows 路径按 PowerShell 单引号与反斜杠格式，POSIX 路径按 sh 单引号格式 */
+export function shellQuote(p: string): string {
+  if (isWinPath(p)) return `'${toWinPath(p).replaceAll("'", "''")}'`;
+  return `'${p.replaceAll("'", "'\\''")}'`;
+}
 
 const hasGlob = (s: string) => /[*?]/.test(s);
 const escapeRe = (s: string) => s.replace(/[.+^${}()|[\]\\]/g, "\\$&");
 
 /** 路径模式转正则：** 任意深度，* 和 ? 不跨 /；结尾的 /** 也匹配目录本身 */
-export function globToRegExp(pattern: string): RegExp {
+export function globToRegExp(pattern: string, ignoreCase = false): RegExp {
   let p = pattern;
   let tail = "";
   if (p.endsWith("/**")) {
@@ -227,10 +254,19 @@ export function globToRegExp(pattern: string): RegExp {
     .split("**")
     .map((part) => part.split("*").map((s) => escapeRe(s).replace(/\?/g, "[^/]")).join("[^/]*"))
     .join(".*");
-  return new RegExp(`^${body}${tail}$`);
+  return new RegExp(`^${body}${tail}$`, ignoreCase ? "i" : "");
 }
 
-const nameRegExp = (seg: string) => globToRegExp(seg);
+/** 在展示路径上拼相对路径（如 `../Cargo.toml`），保持正斜杠不混入 Windows 反斜杠 */
+function resolveRelativeDisplay(basePath: string, rel: string): string {
+  const cleanRel = rel.replaceAll("\\", "/");
+  if (isWinPath(basePath)) {
+    const drive = basePath.slice(0, 2);
+    const rest = posix.normalize(`${basePath.slice(2)}/${cleanRel}`);
+    return `${drive}${rest.startsWith("/") ? rest : `/${rest}`}`;
+  }
+  return posix.join(basePath, cleanRel);
+}
 
 // ---------- 求值 ----------
 
@@ -238,13 +274,18 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
   const rootId = src.meta.rootId;
   if (rootId == null) return { rules, matches: [], categories: [], uncategorized: 0 };
   const root = src.dir(rootId)!;
-  const displayRoot = src.meta.displayRoot === "/" ? "" : src.meta.displayRoot.replace(/\/$/, "");
-  const uid = ctx.uid ?? process.getuid?.() ?? -1;
+  const rawDisplayRoot = src.meta.displayRoot || "/";
+  const ignoreCase = isWinPath(rawDisplayRoot);
+  const displayRootPrefix = rawDisplayRoot === "/" ? "" : rawDisplayRoot.replace(/\/$/, "");
+  const home = toDisplayPath(ctx.home);
+  const uid = ctx.uid ?? process.getuid?.() ?? (process.platform === "win32" ? 0 : -1);
+  const toNative = (p: string) => (process.platform === "win32" && isWinPath(p) ? toWinPath(p) : p);
+
   const stat =
     ctx.stat ??
     ((p: string) => {
       try {
-        return lstatSync(p);
+        return lstatSync(toNative(p));
       } catch {
         return null;
       }
@@ -256,24 +297,26 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
     if (!rowCache.has(id)) rowCache.set(id, src.dir(id));
     return rowCache.get(id)!;
   };
-  const pathCache = new Map<number, string>([[rootId, displayRoot || "/"]]);
+  const pathCache = new Map<number, string>([[rootId, rawDisplayRoot]]);
   const pathOf = (id: number): string => {
     const hit = pathCache.get(id);
     if (hit) return hit;
     const row = rowOf(id)!;
     const parent = row.parentId == null ? "" : pathOf(row.parentId);
-    const p = `${parent === "/" ? "" : parent}/${row.name}`;
+    const p = parent ? joinPath(parent, row.name) : row.name;
     pathCache.set(id, p);
     return p;
   };
 
   /** 把目录模式解析成快照里的目录 */
   const resolveDirs = (pattern: string): DirRow[] => {
-    const abs = expandHome(pattern, ctx.home);
+    const abs = expandForSnapshot(pattern, home, rawDisplayRoot);
     let rel = abs;
-    if (displayRoot) {
-      if (!abs.startsWith(displayRoot + "/") && abs !== displayRoot) return [];
-      rel = abs.slice(displayRoot.length);
+    if (displayRootPrefix) {
+      const pfxKey = ignoreCase ? displayRootPrefix.toLowerCase() : displayRootPrefix;
+      const absKey = ignoreCase ? abs.toLowerCase() : abs;
+      if (!absKey.startsWith(pfxKey + "/") && absKey !== pfxKey) return [];
+      rel = abs.slice(displayRootPrefix.length);
     }
     const segs = rel.split("/").filter(Boolean);
     const star = segs.indexOf("**");
@@ -283,10 +326,14 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
         const next: DirRow[] = [];
         for (const n of nodes) {
           if (hasGlob(seg)) {
-            const re = nameRegExp(seg);
+            const re = globToRegExp(seg, ignoreCase);
             for (const c of src.children(n.id, 1_000_000)) if (re.test(c.name)) next.push(c);
           } else {
-            const c = src.child(n.id, seg);
+            let c = src.child(n.id, seg);
+            if (!c && ignoreCase) {
+              const lower = seg.toLowerCase();
+              c = src.children(n.id, 1_000_000).find((x) => x.name.toLowerCase() === lower) ?? null;
+            }
             if (c) next.push(c);
           }
         }
@@ -301,6 +348,7 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
     const tail = segs.slice(star + 1);
     if (tail.length !== 1 || hasGlob(tail[0]!)) throw new Error(`only one fixed folder name is allowed after **: ${pattern}`);
     const name = tail[0]!;
+    const nameKey = ignoreCase ? name.toLowerCase() : name;
     const out: DirRow[] = [];
     for (const cand of src.dirsNamed(name)) {
       rowCache.set(cand.id, cand);
@@ -309,7 +357,7 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
       for (let id = cand.parentId; id != null; ) {
         const row = rowOf(id);
         if (!row) break;
-        if (row.name === name) nested = true;
+        if ((ignoreCase ? row.name.toLowerCase() : row.name) === nameKey) nested = true;
         if (bases.has(id)) {
           inBase = true;
           break;
@@ -325,7 +373,7 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
     ctx.readText ??
     ((p: string) => {
       try {
-        return readFileSync(p, "utf8");
+        return readFileSync(toNative(p), "utf8");
       } catch {
         return null;
       }
@@ -346,14 +394,16 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
       const parent = rowOf(wt.parentId);
       if (!parent) continue;
       const parentPath = pathOf(parent.id);
-      const repo = parent.name === ".git" ? parentPath.slice(0, parentPath.lastIndexOf("/")) || "/" : parentPath;
+      const repo = parent.name.toLowerCase() === ".git" ? parentOf(parentPath) : parentPath;
       const wtPath = pathOf(wt.id);
       for (const entry of src.children(wt.id, 10_000)) {
-        const gitdir = readText(`${wtPath}/${entry.name}/gitdir`)?.trim();
-        if (!gitdir || !gitdir.endsWith("/.git")) continue;
+        const rawGitdir = readText(`${wtPath}/${entry.name}/gitdir`)?.trim();
+        if (!rawGitdir) continue;
+        const gitdir = toDisplayPath(rawGitdir);
+        if (!/\/\.git$/i.test(gitdir)) continue;
         if (readText(`${wtPath}/${entry.name}/locked`) != null) continue;
         const dir = gitdir.slice(0, -"/.git".length);
-        if (!dir.startsWith("/") || /[*?]/.test(dir)) continue;
+        if (!isAbsDisplayPath(dir) || /[*?]/.test(dir)) continue;
         for (const row of resolveDirs(dir)) {
           if (seen.has(row.id)) continue;
           seen.add(row.id);
@@ -364,32 +414,42 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
     return (worktreeCache = out);
   };
 
-  const excludes = (rule: Rule) => (rule.exclude ?? []).map((e) => globToRegExp(expandHome(e, ctx.home)));
+  const excludes = (rule: Rule) =>
+    (rule.exclude ?? []).map((e) => globToRegExp(expandForSnapshot(e, home, rawDisplayRoot), ignoreCase));
   const isExcluded = (res: RegExp[], p: string) => res.some((re) => re.test(p));
 
   // ---- 清理建议 ----
   const matches: RuleMatch[] = [];
-  const claimed = new Set<string>(); // 已匹配的路径
+  const claimed = new Set<string>(); // 已匹配的路径（pathKey）
   const dangerClaimed = new Set<string>(); // 其中来自危险规则的
   const claimedAncestors = new Set<string>(); // 已匹配路径的所有祖先
+  const keyOf = (p: string) => (ignoreCase ? pathKey(p) : p);
   const ancestorsOf = (p: string) => {
     const out: string[] = [];
-    for (let i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/", i - 1)) out.push(p.slice(0, i));
+    let cur = p;
+    while (!isRootPath(cur)) {
+      const next = parentOf(cur);
+      if (next === cur || isRootPath(next)) break;
+      out.push(next);
+      cur = next;
+    }
     return out;
   };
   /** inDanger：允许落在危险规则目录里面（worktree 用 git 命令清理，git 会拒绝删有改动的） */
   const claim = (m: RuleMatch, risk: Risk, inDanger = false) => {
-    if (claimed.has(m.path) || claimedAncestors.has(m.path)) return false;
-    if (ancestorsOf(m.path).some((a) => claimed.has(a) && !(inDanger && dangerClaimed.has(a)))) return false;
-    claimed.add(m.path);
-    if (risk === "danger") dangerClaimed.add(m.path);
-    ancestorsOf(m.path).forEach((a) => claimedAncestors.add(a));
+    const k = keyOf(m.path);
+    if (claimed.has(k) || claimedAncestors.has(k)) return false;
+    const ancs = ancestorsOf(m.path).map(keyOf);
+    if (ancs.some((a) => claimed.has(a) && !(inDanger && dangerClaimed.has(a)))) return false;
+    claimed.add(k);
+    if (risk === "danger") dangerClaimed.add(k);
+    ancs.forEach((a) => claimedAncestors.add(a));
     return true;
   };
   const expand = (cmd: string | undefined, path: string, name: string, repo?: string, id?: string) =>
     cmd
       ?.replaceAll("{path}", shellQuote(path))
-      .replaceAll("{parent}", shellQuote(path.slice(0, path.lastIndexOf("/")) || "/"))
+      .replaceAll("{parent}", shellQuote(parentOf(path)))
       .replaceAll("{name}", name)
       .replaceAll("{id}", id ?? "{id}")
       .replaceAll("{repo}", repo ? shellQuote(repo) : "{repo}");
@@ -402,7 +462,10 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
 
     if (rule.files) {
       const f = rule.files;
-      const under = f.under.map((u) => expandHome(u, ctx.home));
+      const matchWholeVolume = f.under.includes("*") || f.under.includes("{root}");
+      const under = f.under
+        .filter((u) => u !== "*" && u !== "{root}")
+        .map((u) => keyOf(expandForSnapshot(u, home, rawDisplayRoot)));
       const cutoff = f.olderThanDays != null ? ctx.now - f.olderThanDays * DAY : Infinity;
       for (const file of src.filesAtLeast(Math.max(minSize, 1))) {
         const lower = file.name.toLowerCase();
@@ -410,8 +473,9 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
         const time = f.by === "atime" ? file.atime : file.mtime;
         if (time > cutoff) continue;
         const dirPath = pathOf(file.dirId);
-        const path = `${dirPath === "/" ? "" : dirPath}/${file.name}`;
-        if (!under.some((u) => path.startsWith(u + "/"))) continue;
+        const path = joinPath(dirPath, file.name);
+        const pKey = keyOf(path);
+        if (!matchWholeVolume && !under.some((u) => pKey.startsWith(u.endsWith("/") ? u : u + "/"))) continue;
         if (isExcluded(ex, path)) continue;
         found.push({ ruleId: rule.id, path, name: file.name, kind: "file", size: file.size, mtime: file.mtime, files: 1, owned: false });
       }
@@ -424,7 +488,6 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
         found.push({ ruleId: rule.id, path, name: d.name, kind: "dir", size: d.size, mtime: d.mtime, files: d.files, owned: false, repo });
       }
     } else {
-      // ageFrom 的时间要等下面 stat 时才知道，这里先不按时间过滤
       const cutoff = rule.olderThanDays != null && !rule.ageFrom ? ctx.now - rule.olderThanDays * DAY : Infinity;
       for (const pattern of rule.paths ?? []) {
         for (const d of resolveDirs(pattern)) {
@@ -442,19 +505,19 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
       if (kept >= MAX_MATCHES_PER_RULE) break;
       const st = stat(m.path);
       if (!st) continue; // 扫描之后已经不在了
-      if (rule.requires && !rule.requires.every((r) => stat(join(m.path, r)))) continue;
+      if (rule.requires && !rule.requires.every((r) => stat(resolveRelativeDisplay(m.path, r)))) continue;
       if (rule.ageFrom && rule.olderThanDays != null) {
-        const t = stat(join(m.path, rule.ageFrom))?.mtimeMs ?? m.mtime;
+        const t = stat(resolveRelativeDisplay(m.path, rule.ageFrom))?.mtimeMs ?? m.mtime;
         if (t > ctx.now - rule.olderThanDays * DAY) continue;
         m.mtime = t;
       }
       if (!claim(m, rule.risk, rule.worktrees)) continue;
       m.owned = st.uid === uid;
-      const found = rule.resolve ? ctx.lookup?.(rule.resolve, m.path) ?? null : null;
-      if (rule.cleanup === "command" && (!rule.resolve || found)) m.command = expand(rule.command, m.path, m.name, m.repo, found?.id);
-      if (found?.label) m.label = found.label;
+      const resolved = rule.resolve ? (ctx.lookup?.(rule.resolve, m.path) ?? null) : null;
+      if (rule.cleanup === "command" && (!rule.resolve || resolved)) m.command = expand(rule.command, m.path, m.name, m.repo, resolved?.id);
+      if (resolved?.label) m.label = resolved.label;
       if (rule.label) {
-        const label = plistString(readText(join(m.path, rule.label.file)), rule.label.key);
+        const label = plistString(readText(resolveRelativeDisplay(m.path, rule.label.file)), rule.label.key);
         if (label) m.label = label;
       }
       delete m.repo;
@@ -464,24 +527,25 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
   }
 
   // ---- 分类汇总（innermost wins） ----
-  const classified = new Map<string, { size: number; category: CategoryId }>();
+  const classified = new Map<string, { path: string; size: number; category: CategoryId }>();
   for (const rule of rules) {
     const dirs = rule.worktrees ? worktreeDirs().map((w) => w.row) : (rule.paths ?? []).flatMap((pattern) => resolveDirs(pattern));
     for (const d of dirs) {
       const p = pathOf(d.id);
-      if (!classified.has(p)) classified.set(p, { size: d.size, category: rule.category });
+      const k = keyOf(p);
+      if (!classified.has(k)) classified.set(k, { path: p, size: d.size, category: rule.category });
     }
   }
   const exclusive = new Map<string, number>();
-  for (const [p, v] of classified) exclusive.set(p, (exclusive.get(p) ?? 0) + v.size);
-  for (const [p, v] of classified) {
-    const parent = ancestorsOf(p).find((a) => classified.has(a));
+  for (const [k, v] of classified) exclusive.set(k, (exclusive.get(k) ?? 0) + v.size);
+  for (const [, v] of classified) {
+    const parent = ancestorsOf(v.path).map(keyOf).find((a) => classified.has(a));
     if (parent) exclusive.set(parent, exclusive.get(parent)! - v.size);
   }
   const sums = new Map<CategoryId, number>(CATEGORY_IDS.map((c) => [c, 0]));
   let categorized = 0;
-  for (const [p, v] of classified) {
-    const ex = Math.max(0, exclusive.get(p)!);
+  for (const [k, v] of classified) {
+    const ex = Math.max(0, exclusive.get(k)!);
     sums.set(v.category, sums.get(v.category)! + ex);
     categorized += ex;
   }
@@ -502,4 +566,4 @@ export function evaluate(src: RuleSource, rules: Rule[], ctx: EvalContext): Eval
   };
 }
 
-export const defaultContext = (): EvalContext => ({ home: homedir(), now: Date.now() });
+export const defaultContext = (): EvalContext => ({ home: toDisplayPath(homedir()), now: Date.now() });

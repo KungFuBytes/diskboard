@@ -4,6 +4,10 @@ Notable changes to diskboard. Each release on GitHub uses the matching section b
 
 ## [Unreleased]
 
+### Changed
+
+- Ported diskboard to Windows 10/11: multi-drive (`C:`, `D:`, …) scanning and history snapshots, Windows Recycle Bin integration, Restart Manager (`rstrtmgr.dll`) open-file process detection, File Explorer reveal, PowerShell command runner, Windows-native cleanup rules, and standalone `Diskboard.exe` packaging.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added

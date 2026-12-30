@@ -1,14 +1,14 @@
 /** 前端 API 封装：token 从启动网址读取，存在 sessionStorage，随后从地址栏移除 */
 import type { DirRow, FileRow, SnapshotMeta } from "../server/store";
 import type { RunningScan } from "../server/scan-manager";
-import type { VolumeInfo } from "../server/volume";
+import type { DriveInfo, VolumeInfo } from "../server/volume";
 import type { Mark, MarkStatus, ActionRecord } from "../server/store";
 import type { CategoryId, CategorySummary, Risk, Rule, RuleMatch } from "../server/rules";
 import type { TrashResult } from "../server/cleaner";
 import type { DiffRow } from "../server/diff";
 import type { ErrorCode } from "../server/errors";
 
-export type { DirRow, FileRow, SnapshotMeta, RunningScan, VolumeInfo, Mark, MarkStatus, ActionRecord };
+export type { DirRow, FileRow, SnapshotMeta, RunningScan, DriveInfo, VolumeInfo, Mark, MarkStatus, ActionRecord };
 /** 在 diskboard 里运行清理命令的结果：前后量过的大小 */
 export interface RunResult {
   ok: boolean;
@@ -77,6 +77,8 @@ export interface AppState {
   demo: boolean;
   volume: VolumeInfo;
   scanRoot: string;
+  displayRoot: string;
+  drives: DriveInfo[];
   scan: RunningScan | null;
   latest: SnapshotMeta | null;
   snapshots: SnapshotMeta[];
@@ -123,6 +125,7 @@ export const TREE_LIMIT = 40;
 
 export const api = {
   state: () => request<AppState>("/api/state"),
+  setRoot: (root: string) => request<{ ok: true; displayRoot: string }>("/api/root", { method: "POST", body: JSON.stringify({ root }) }),
   startScan: () => request<RunningScan>("/api/scan", { method: "POST" }),
   cancelScan: () => request<{ ok: true }>("/api/scan/cancel", { method: "POST" }),
   node: (snapshot: number, path: string) =>

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { baseName, parentOf, pathKey } from "../../paths";
 import {
   api,
   type CategoryId,
@@ -27,14 +28,16 @@ interface Props {
   marks: Mark[];
   totalFreed: number;
   category: CategoryId | null;
-  /** 侧栏点过来的规则：展开并滚到它 */
   focus: { id: string; n: number } | null;
   onCategory: (c: CategoryId | null) => void;
   onChanged: () => Promise<void>;
   onBrowse: (path: string) => void;
 }
 
-const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
+const dirPrefix = (p: string) => {
+  const parent = parentOf(p);
+  return parent.endsWith("/") ? parent : `${parent}/`;
+};
 
 export function CleanView({ snapshot, suggestions, clean, marks, totalFreed, category, focus, onCategory, onChanged, onBrowse }: Props) {
   const [risk, setRisk] = useState<Risk | "all">("all");
@@ -42,11 +45,10 @@ export function CleanView({ snapshot, suggestions, clean, marks, totalFreed, cat
   const [selected, setSelected] = useState<Map<string, TrashItem>>(new Map());
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
+  const [trashProgress, setTrashProgress] = useState<{ done: number; total: number } | null>(null);
   const [results, setResults] = useState<TrashResult[] | null>(null);
-  /** 刚运行过命令的规则 → 结果；清理完的项会从列表里消失，结果留在规则卡片上 */
   const [ran, setRan] = useState<Map<string, { result: RunResult; order: number }>>(new Map());
   const onRan = async (ruleId: string, result: RunResult, order: number) => {
-    // order：运行前的大小，用来排序，免得卡片清理完就跳到列表最后
     setRan((m) => new Map(m).set(ruleId, { result, order: m.get(ruleId)?.order ?? order }));
     await onChanged();
   };
@@ -55,11 +57,9 @@ export function CleanView({ snapshot, suggestions, clean, marks, totalFreed, cat
   const marked = marks.filter((m) => m.status === "marked");
   const cleaned = marks.filter((m) => m.status === "cleaned").sort((a, b) => (b.cleanedAt ?? 0) - (a.cleanedAt ?? 0));
   const ignoredCount = suggestions.matches.filter((m) => m.mark === "ignored").length;
-  // 侧栏点过来时先取消风险筛选，免得要找的那项被筛掉
   useEffect(() => {
     if (focus) setRisk("all");
   }, [focus]);
-
 
   const groups = useMemo(() => {
     const map = new Map<string, Match[]>();
@@ -70,7 +70,6 @@ export function CleanView({ snapshot, suggestions, clean, marks, totalFreed, cat
       if (category && r.category !== category) continue;
       map.set(m.ruleId, [...(map.get(m.ruleId) ?? []), m]);
     }
-    // 刚运行过命令的规则，即使已经清理完也留在列表里显示结果
     for (const id of ran.keys()) if (!map.has(id) && rules.has(id)) map.set(id, []);
     return [...map.entries()]
       .map(([id, items]) => ({ rule: rules.get(id)!, items, total: items.reduce((s, m) => s + m.size, 0) }))
@@ -92,22 +91,32 @@ export function CleanView({ snapshot, suggestions, clean, marks, totalFreed, cat
   };
 
   const runTrash = async () => {
+    const allItems = [...selected.values()];
+    if (allItems.length === 0) return;
     setWorking(true);
+    setTrashProgress({ done: 0, total: allItems.length });
+    const BATCH = 20;
+    const allResults: TrashResult[] = [];
     try {
-      const res = await api.trash([...selected.values()]);
-      setResults(res.results);
-      const ok = new Set(res.results.filter((r) => r.ok).map((r) => r.path));
+      for (let i = 0; i < allItems.length; i += BATCH) {
+        const chunk = allItems.slice(i, i + BATCH);
+        const res = await api.trash(chunk);
+        allResults.push(...res.results);
+        setTrashProgress({ done: Math.min(allItems.length, i + chunk.length), total: allItems.length });
+      }
+      setResults(allResults);
+      const ok = new Set(allResults.filter((r) => r.ok).map((r) => r.path));
       setSelected((s) => new Map([...s].filter(([p]) => !ok.has(p))));
       await onChanged();
     } finally {
       setWorking(false);
+      setTrashProgress(null);
       setConfirming(false);
     }
   };
 
   const selectedSize = [...selected.values()].reduce((s, i) => s + i.size, 0);
   const sel = bytes(selectedSize).split(" ");
-  // 两根条都按清空废纸篓后的可用空间画，看得出多了多少
   const after = snapshot.volumeFree + selectedSize;
   const w = (n: number) => `${after ? (n / after) * 100 : 0}%`;
   const okResults = results?.filter((r) => r.ok) ?? [];
@@ -328,7 +337,11 @@ export function CleanView({ snapshot, suggestions, clean, marks, totalFreed, cat
                 {t.clean.cancel}
               </button>
               <button className="primary" onClick={runTrash} disabled={working} autoFocus>
-                {working ? t.clean.working : t.clean.confirm}
+                {working
+                  ? trashProgress && trashProgress.total > 1
+                    ? t.clean.workingProgress(trashProgress.done, trashProgress.total)
+                    : t.clean.working
+                  : t.clean.confirm}
               </button>
             </div>
           </div>
@@ -339,7 +352,8 @@ export function CleanView({ snapshot, suggestions, clean, marks, totalFreed, cat
 }
 
 function sizeOf(path: string, s: Suggestions, marks: Mark[]) {
-  return s.matches.find((m) => m.path === path)?.size ?? marks.find((m) => m.path === path)?.size;
+  const k = pathKey(path);
+  return s.matches.find((m) => pathKey(m.path) === k)?.size ?? marks.find((m) => pathKey(m.path) === k)?.size;
 }
 
 function RuleGroup({
@@ -358,9 +372,7 @@ function RuleGroup({
   items: Match[];
   total: number;
   selected: Map<string, TrashItem>;
-  /** 大于 0 时展开并滚到这里；每次侧栏点击都会变 */
   focus: number;
-  /** 这条规则刚运行过的命令结果 */
   ran: RunResult | null;
   onRan: (r: RunResult) => Promise<void>;
   onToggle: (i: TrashItem, on: boolean) => void;
@@ -420,64 +432,64 @@ function RuleGroup({
             <tbody>
               {items.map((m) => (
                 <Fragment key={m.path}>
-                <tr className={m.mark === "ignored" ? "ignored" : undefined}>
-                  <td className="check">
-                    {trashable(m) ? (
-                      <input
-                        type="checkbox"
-                        aria-label={m.path}
-                        checked={selected.has(m.path)}
-                        onChange={(e) => onToggle(toItem(m), e.target.checked)}
-                      />
-                    ) : rule.cleanup === "trash" && !m.owned ? (
-                      <span className="tag" title={t.clean.notOwnedTip}>
-                        {t.clean.notOwned}
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="path-cell">
-                    <button className="link path" title={m.path} onClick={() => onBrowse(m.kind === "dir" ? m.path : parentOf(m.path))}>
-                      {m.label ? (
-                        <>
-                          <strong>{m.label}</strong>
-                          <span className="path-dir"> · {m.name}</span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="path-dir">{parentOf(m.path)}/</span>
-                          <strong>{m.name}</strong>
-                        </>
-                      )}
-                    </button>
-                  </td>
-                  <td className="num muted">{date(m.mtime)}</td>
-                  <td className="num strong">{bytes(m.size)}</td>
-                  <td className="row-actions">
-                    {rule.risk !== "danger" && (
-                      <button
-                        className={`icon-btn ${m.mark === "marked" ? "on" : ""}`}
-                        title={m.mark === "marked" ? t.mark.unmark : t.mark.mark}
-                        onClick={() => onMark(toItem(m), m.mark === "marked" ? null : "marked")}
-                      >
-                        <Icon name={m.mark === "marked" ? "marked" : "mark"} />
+                  <tr className={m.mark === "ignored" ? "ignored" : undefined}>
+                    <td className="check">
+                      {trashable(m) ? (
+                        <input
+                          type="checkbox"
+                          aria-label={m.path}
+                          checked={selected.has(m.path)}
+                          onChange={(e) => onToggle(toItem(m), e.target.checked)}
+                        />
+                      ) : rule.cleanup === "trash" && !m.owned ? (
+                        <span className="tag" title={t.clean.notOwnedTip}>
+                          {t.clean.notOwned}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="path-cell">
+                      <button className="link path" title={m.path} onClick={() => onBrowse(m.kind === "dir" ? m.path : parentOf(m.path))}>
+                        {m.label ? (
+                          <>
+                            <strong>{m.label}</strong>
+                            <span className="path-dir"> · {m.name}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="path-dir">{dirPrefix(m.path)}</span>
+                            <strong>{m.name}</strong>
+                          </>
+                        )}
                       </button>
-                    )}
-                    <button className="link small" onClick={() => onMark(toItem(m), m.mark === "ignored" ? null : "ignored")}>
-                      {m.mark === "ignored" ? t.mark.unignore : t.mark.ignore}
-                    </button>
-                    <button className="link small" onClick={() => api.reveal(m.path)}>
-                      {t.mark.reveal}
-                    </button>
-                  </td>
-                </tr>
-                {rule.cleanup === "command" && commands.length > 1 && m.command && (
-                  <tr className={`cmd-row${m.mark === "ignored" ? " ignored" : ""}`}>
-                    <td className="check" />
-                    <td colSpan={4}>
-                      <CommandBlock command={m.command} partial={rule.frees === "some"} onResult={onRan} />
+                    </td>
+                    <td className="num muted">{date(m.mtime)}</td>
+                    <td className="num strong">{bytes(m.size)}</td>
+                    <td className="row-actions">
+                      {rule.risk !== "danger" && (
+                        <button
+                          className={`icon-btn ${m.mark === "marked" ? "on" : ""}`}
+                          title={m.mark === "marked" ? t.mark.unmark : t.mark.mark}
+                          onClick={() => onMark(toItem(m), m.mark === "marked" ? null : "marked")}
+                        >
+                          <Icon name={m.mark === "marked" ? "marked" : "mark"} />
+                        </button>
+                      )}
+                      <button className="link small" onClick={() => onMark(toItem(m), m.mark === "ignored" ? null : "ignored")}>
+                        {m.mark === "ignored" ? t.mark.unignore : t.mark.ignore}
+                      </button>
+                      <button className="link small" onClick={() => api.reveal(m.path)}>
+                        {t.mark.reveal}
+                      </button>
                     </td>
                   </tr>
-                )}
+                  {rule.cleanup === "command" && commands.length > 1 && m.command && (
+                    <tr className={`cmd-row${m.mark === "ignored" ? " ignored" : ""}`}>
+                      <td className="check" />
+                      <td colSpan={4}>
+                        <CommandBlock command={m.command} partial={rule.frees === "some"} onResult={onRan} />
+                      </td>
+                    </tr>
+                  )}
                 </Fragment>
               ))}
             </tbody>
@@ -516,8 +528,8 @@ function MarkRow({
       </td>
       <td className="path-cell">
         <button className="link path" title={mark.path} onClick={() => onBrowse(mark.kind === "dir" ? mark.path : parentOf(mark.path))}>
-          <span className="path-dir">{parentOf(mark.path)}/</span>
-          <strong>{mark.path.slice(mark.path.lastIndexOf("/") + 1)}</strong>
+          <span className="path-dir">{dirPrefix(mark.path)}</span>
+          <strong>{baseName(mark.path)}</strong>
         </button>
         {editing ? (
           <input
